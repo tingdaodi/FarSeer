@@ -1,0 +1,646 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace FarSeer
+{
+    /// <summary>点一下再按键即可录入的输入框；Backspace 清除。</summary>
+    internal sealed class KeyBox : TextBox
+    {
+        public KeyBox()
+        {
+            ReadOnly = true; BackColor = SystemColors.Window; TextAlign = HorizontalAlignment.Center;
+            ShortcutsEnabled = false; Dock = DockStyle.Fill;
+        }
+
+        protected override void OnEnter(EventArgs e) { base.OnEnter(e); BackColor = Color.LightYellow; }
+        protected override void OnLeave(EventArgs e) { base.OnLeave(e); BackColor = SystemColors.Window; }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            Keys key = keyData & Keys.KeyCode;
+            if (key == Keys.Tab || key == Keys.Escape || keyData == (Keys.Alt | Keys.F4))
+                return base.ProcessCmdKey(ref msg, keyData);
+            if (key == Keys.Back) { Text = ""; return true; }
+            if (KeyCombo.IsBindable((int)key)) SetKey((int)key);
+            return true;
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (!Focused) return;
+            if (e.Button == MouseButtons.Middle) SetKey(4);
+            else if (e.Button == MouseButtons.XButton1) SetKey(5);
+            else if (e.Button == MouseButtons.XButton2) SetKey(6);
+        }
+
+        private void SetKey(int vk)
+        {
+            Keys m = ModifierKeys;
+            Text = new KeyCombo(vk, (m & Keys.Control) != 0, (m & Keys.Alt) != 0, (m & Keys.Shift) != 0).ToString();
+        }
+    }
+
+    internal sealed class MainForm : Form
+    {
+        private const string GameplayKey = @"Software\Blizzard Entertainment\Warcraft III\Gameplay";
+
+        private readonly Runtime runtime;
+        private readonly GameView view;
+        private readonly string configPath;
+        private Config config;
+
+        private readonly KeyBox[] grid = new KeyBox[12], items = new KeyBox[6];
+        private readonly KeyBox toggle = new KeyBox(), ally = new KeyBox(), enemy = new KeyBox(), nextProfile = new KeyBox(), cheat = new KeyBox();
+        private readonly CheckBox[] smartGrid = new CheckBox[12], smartItems = new CheckBox[6];
+        private readonly ComboBox profiles = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200, Anchor = AnchorStyles.Left };
+        private readonly CheckBox holdAlly = Check("自动按住友军血条键 [");
+        private readonly CheckBox holdEnemy = Check("自动按住敌军血条键 ]");
+        private readonly CheckBox nativeBars = Check("游戏自带的常显血条（重启游戏生效）");
+        private readonly CheckBox blockWin = Check("游戏中屏蔽 Win 键");
+        private readonly CheckBox lockMouse = Check("鼠标锁定在游戏画面内");
+        private readonly CheckBox learn = Check("按学习技能后，下排键改点上排");
+        private readonly CheckBox startPaused = Check("新开游戏时先暂停改键（推荐）");
+        private readonly CheckBox sound = Check("切换时播放提示音");
+        private readonly CheckBox revealMap = Check("开全图（单人，进新地图时自动生效）");
+        private readonly CheckBox viewOn = Check("视野高度（游戏默认 1650）");
+        private readonly NumericUpDown viewHeight = new NumericUpDown { Minimum = ViewPatch.MinHeight, Maximum = ViewPatch.MaxHeight, Increment = 50, Width = 80 };
+        private readonly CheckBox wideFix = Check("宽屏修正（人物不再被横向拉宽）");
+        private readonly Label viewStatus = new Label { AutoSize = true, MaximumSize = new Size(300, 0), Anchor = AnchorStyles.Left };
+        private int activeTicks; // 游戏连续处于前台的时间，单位为 timer 的间隔
+        private readonly NumericUpDown delay = new NumericUpDown { Minimum = 5, Maximum = 100, Dock = DockStyle.Fill };
+        private readonly Label status = new Label { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(8) };
+        private readonly Button admin = MakeButton("以管理员身份重启");
+        private readonly Button calibrate = MakeButton("校准技能栏位置");
+        private readonly NotifyIcon tray = new NotifyIcon();
+        private readonly Timer timer = new Timer { Interval = 250 };
+        private readonly Timer wheelTimer = new Timer { Interval = 120 }; // 连续滚动时合并成一次写入
+        private int wheelHeight;
+        private readonly TextBox gamePath = new TextBox { ReadOnly = true, Width = 600, Anchor = AnchorStyles.Left };
+        private readonly CheckBox windowed = Check("窗口模式");
+        private readonly Dictionary<Color, Icon> icons = new Dictionary<Color, Icon>();
+        private double firstX, firstY;
+        private int calibrationStep;
+
+        public MainForm(Runtime runtime, GameView view, Config config, string configPath)
+        {
+            this.runtime = runtime; this.view = view; this.config = config; this.configPath = configPath;
+            Text = "FarSeer 先知 V3.6 - 魔兽争霸3 单机改键与画面助手";
+            Font = new Font("Microsoft YaHei UI", 9F);
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            StartPosition = FormStartPosition.CenterScreen;
+
+            if (string.IsNullOrEmpty(config.GamePath)) config.GamePath = Launcher.Detect();
+            BuildLayout();
+            ShowGame();
+            LoadToUi(config);
+            nativeBars.Checked = ReadNativeBars();
+
+            runtime.Calibrated += (x, y) => BeginInvoke((Action)(() => OnCalibrated(x, y)));
+            runtime.ProfileRequested += () => BeginInvoke((Action)NextProfileFromGame);
+            runtime.HeightRequested += n => BeginInvoke((Action)(() => OnWheel(n)));
+            wheelTimer.Tick += delegate { wheelTimer.Stop(); ApplyWheel(); };
+            timer.Tick += delegate { UpdateStatus(); };
+            timer.Start();
+            UpdateStatus();
+        }
+
+        private static CheckBox Check(string text) { return new CheckBox { Text = text, AutoSize = true }; }
+        private static Button MakeButton(string text)
+        {
+            return new Button { Text = text, AutoSize = true, Padding = new Padding(6, 2, 6, 2) };
+        }
+
+        private void BuildLayout()
+        {
+            var tip = new ToolTip();
+            var root = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Padding = new Padding(10) };
+            root.Controls.Add(status, 0, 0);
+            root.SetColumnSpan(status, 2);
+
+            var game = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+            var launch = MakeButton("启动游戏");
+            launch.Click += delegate { LaunchGame(); };
+            game.Controls.Add(launch);
+            game.Controls.Add(gamePath);
+            AddButton(game, "选择游戏目录", () => ChooseGame());
+            game.Controls.Add(windowed);
+            windowed.Anchor = AnchorStyles.Left;
+            windowed.Click += delegate { Config c = config.Clone(); c.GameWindowed = windowed.Checked; Apply(c); };
+            root.Controls.Add(game, 0, 1);
+            root.SetColumnSpan(game, 2);
+
+            var bar = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+            bar.Controls.Add(new Label { Text = "方案（每张地图一套）", AutoSize = true, Anchor = AnchorStyles.Left });
+            bar.Controls.Add(profiles);
+            profiles.SelectionChangeCommitted += delegate { SwitchFromUi((string)profiles.SelectedItem); };
+            AddButton(bar, "新建", NewProfile);
+            AddButton(bar, "删除", DeleteProfile);
+            AddButton(bar, "导入", ImportProfile);
+            AddButton(bar, "导出", ExportProfile);
+            root.Controls.Add(bar, 0, 2);
+            root.SetColumnSpan(bar, 2);
+
+            for (int i = 0; i < 18; i++)
+            {
+                var c = Check("智能");
+                c.Margin = new Padding(0);
+                tip.SetToolTip(c, "智能施法：触发后自动在鼠标位置点左键。\n只给需要选目标的技能或物品开启；按住 Ctrl 再按可临时普通施法。");
+                if (i < 12) smartGrid[i] = c; else smartItems[i - 12] = c;
+            }
+
+            var g = Cells(4, 3, 152);
+            for (int i = 0; i < 12; i++) { grid[i] = new KeyBox(); g.Controls.Add(Cell(Config.GridNames[i], grid[i], smartGrid[i]), i % 4, i / 4); }
+            root.Controls.Add(Group("技能栏（点一格再按键，Backspace 清除）", g), 0, 3);
+
+            var it = Cells(2, 3, 152);
+            for (int i = 0; i < 6; i++) { items[i] = new KeyBox(); it.Controls.Add(Cell("第 " + (i + 1) + " 格", items[i], smartItems[i]), i % 2, i / 2); }
+            root.Controls.Add(Group("包裹栏", it), 1, 3);
+
+            var opt = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+            opt.Controls.AddRange(new Control[] { nativeBars, holdAlly, holdEnemy, blockWin, lockMouse, learn, startPaused, sound, revealMap });
+            tip.SetToolTip(revealMap, "勾选并保存后，用“启动游戏”进入，每张新地图开局就是全图，不用输入秘籍。\n正在玩的这一局不会变，可以按全图秘籍热键；读取旧存档时以存档为准。\n只用于单人：联机时会和其他玩家不同步而掉线。");
+            root.Controls.Add(Group("功能", opt), 0, 4);
+
+            var keys = Cells(2, 3, 152);
+            keys.Controls.Add(Cell("总开关", toggle), 0, 0);
+            keys.Controls.Add(Cell("延迟(ms)", delay), 1, 0);
+            keys.Controls.Add(Cell("友军血条", ally), 0, 1);
+            keys.Controls.Add(Cell("敌军血条", enemy), 1, 1);
+            keys.Controls.Add(Cell("切换方案", nextProfile), 0, 2);
+            keys.Controls.Add(Cell("全图秘籍(单人)", cheat), 1, 2);
+            root.Controls.Add(Group("热键", keys), 1, 4);
+
+            var vp = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+            foreach (Control c in new Control[] { viewOn, viewHeight, wideFix, viewStatus }) { c.Anchor = AnchorStyles.Left; vp.Controls.Add(c); }
+            tip.SetToolTip(viewOn, "在游戏里按住 Ctrl 滚动滚轮可直接调节：向前拉近，向后拉远，每格 100。\n在这里改数字并保存后，回到游戏一两秒镜头会自动移过去。\n地图自己设定镜头时以地图为准。");
+            tip.SetToolTip(wideFix, "只修正战场和模型；底部操作面板仍按原样拉伸。");
+            Control viewGroup = Group("画面（会修改运行中的游戏内存；关闭本工具时还原）", vp);
+            root.Controls.Add(viewGroup, 0, 5);
+            root.SetColumnSpan(viewGroup, 2);
+
+            var buttons = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Right };
+            var save = MakeButton("保存并应用");
+            save.Click += delegate { SaveFromUi(); };
+            var defaults = MakeButton("恢复默认键位");
+            defaults.Click += delegate
+            {
+                var d = new Config { GridLeft = config.GridLeft, GridTop = config.GridTop, GridRight = config.GridRight, GridBottom = config.GridBottom,
+                    ViewHeightOn = viewOn.Checked, ViewHeight = (int)viewHeight.Value, WideFix = wideFix.Checked, RevealMap = revealMap.Checked };
+                LoadToUi(d);
+            };
+            var copy = MakeButton("复制诊断信息");
+            copy.Click += delegate
+            {
+                string d = runtime.Diagnostics();
+                try { Clipboard.SetText(d.Length == 0 ? "（还没有记录：请先进入游戏试几次）" : d); }
+                catch (ExternalException ex) { MessageBox.Show(this, "复制失败，请再试一次：" + ex.Message, "FarSeer 先知"); return; }
+                MessageBox.Show(this, "已复制最近的动作记录，可以直接粘贴。\n内容只有改键动作的执行结果，不包含聊天或其它按键。", "FarSeer 先知");
+            };
+            var resolution = MakeButton("分辨率");
+            resolution.Click += delegate { EditResolution(); };
+            calibrate.Click += delegate { ToggleCalibration(); };
+            admin.Click += delegate { RestartAsAdmin(); };
+            admin.Visible = false;
+            buttons.Controls.AddRange(new Control[] { admin, copy, resolution, calibrate, defaults, save });
+            root.Controls.Add(buttons, 0, 6);
+            root.SetColumnSpan(buttons, 2);
+            Controls.Add(root);
+
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("打开设置", null, delegate { ShowWindow(); });
+            menu.Items.Add("退出", null, delegate { Close(); });
+            tray.ContextMenuStrip = menu;
+            tray.DoubleClick += delegate { ShowWindow(); };
+            tray.Visible = true;
+        }
+
+        private static TableLayoutPanel Cells(int cols, int rows, int width)
+        {
+            var t = new TableLayoutPanel { AutoSize = true, ColumnCount = cols, RowCount = rows };
+            for (int i = 0; i < cols; i++) t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
+            return t;
+        }
+
+        private static void AddButton(Control parent, string text, Action click)
+        {
+            var b = MakeButton(text);
+            b.Click += delegate { click(); };
+            parent.Controls.Add(b);
+        }
+
+        private static Control Cell(string label, Control input, CheckBox smart = null)
+        {
+            var t = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 1 };
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            var head = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            head.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(0, 1, 4, 0) });
+            if (smart != null) head.Controls.Add(smart);
+            t.Controls.Add(head, 0, 0);
+            t.Controls.Add(input, 0, 1);
+            return t;
+        }
+
+        private static GroupBox Group(string title, Control content)
+        {
+            var g = new GroupBox { Text = title, AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(8) };
+            content.Dock = DockStyle.Fill;
+            g.Controls.Add(content);
+            return g;
+        }
+
+        private void LoadToUi(Config c)
+        {
+            for (int i = 0; i < 12; i++) { grid[i].Text = c.Grid[i]; smartGrid[i].Checked = c.SmartGrid[i]; }
+            for (int i = 0; i < 6; i++) { items[i].Text = c.Items[i]; smartItems[i].Checked = c.SmartItems[i]; }
+            nextProfile.Text = c.NextProfileKey; cheat.Text = c.CheatKey;
+            profiles.Items.Clear();
+            foreach (Profile p in config.Profiles) profiles.Items.Add(p.Name);
+            profiles.SelectedItem = config.ActiveProfile;
+            toggle.Text = c.ToggleKey; ally.Text = c.AllyBarKey; enemy.Text = c.EnemyBarKey;
+            holdAlly.Checked = c.HoldAllyBar; holdEnemy.Checked = c.HoldEnemyBar;
+            blockWin.Checked = c.BlockWin; lockMouse.Checked = c.LockMouse;
+            learn.Checked = c.LearnRemap; startPaused.Checked = c.StartPaused; sound.Checked = c.Sound;
+            delay.Value = c.ClickDelayMs;
+            viewOn.Checked = c.ViewHeightOn; viewHeight.Value = c.ViewHeight; wideFix.Checked = c.WideFix; revealMap.Checked = c.RevealMap;
+        }
+
+        private Config FromUi()
+        {
+            Config c = config.Clone();
+            for (int i = 0; i < 12; i++) { c.Grid[i] = grid[i].Text; c.SmartGrid[i] = smartGrid[i].Checked; }
+            for (int i = 0; i < 6; i++) { c.Items[i] = items[i].Text; c.SmartItems[i] = smartItems[i].Checked; }
+            c.NextProfileKey = nextProfile.Text; c.CheatKey = cheat.Text;
+            c.ToggleKey = toggle.Text; c.AllyBarKey = ally.Text; c.EnemyBarKey = enemy.Text;
+            c.HoldAllyBar = holdAlly.Checked; c.HoldEnemyBar = holdEnemy.Checked;
+            c.BlockWin = blockWin.Checked; c.LockMouse = lockMouse.Checked;
+            c.LearnRemap = learn.Checked; c.StartPaused = startPaused.Checked; c.Sound = sound.Checked;
+            c.ClickDelayMs = (int)delay.Value;
+            c.ViewHeightOn = viewOn.Checked; c.ViewHeight = (int)viewHeight.Value; c.WideFix = wideFix.Checked; c.RevealMap = revealMap.Checked;
+            c.StoreActive();
+            return c;
+        }
+
+        private bool Dirty { get { return FromUi().ToJson() != config.ToJson(); } }
+
+        private bool SaveFromUi(bool quiet = false)
+        {
+            Config c = FromUi();
+            var warnings = new List<string>();
+            var errors = c.Validate(warnings);
+            if (errors.Count > 0)
+            {
+                MessageBox.Show(this, string.Join("\n", errors), "无法保存", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+            if (!Apply(c)) return false;
+            try { if (nativeBars.Checked != ReadNativeBars()) WriteNativeBars(nativeBars.Checked); }
+            catch (Exception ex) { warnings.Add("游戏自带血条设置写入失败：" + ex.Message); }
+            if (quiet && warnings.Count == 0) return true;
+            MessageBox.Show(this, "已保存并生效。" + (warnings.Count > 0 ? "\n\n提醒：\n" + string.Join("\n", warnings) : ""),
+                "FarSeer 先知", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return true;
+        }
+
+        // ---------- 视野滚轮与启动游戏 ----------
+
+        private void OnWheel(int notches)
+        {
+            int from = wheelTimer.Enabled ? wheelHeight : config.ViewHeight;
+            wheelHeight = Math.Max(ViewPatch.MinHeight, Math.Min(ViewPatch.MaxHeight, from - notches * 100)); // 向前拉近
+            wheelTimer.Stop(); wheelTimer.Start();
+        }
+
+        private void ApplyWheel()
+        {
+            if (!config.ViewHeightOn) return;
+            if (wheelHeight != config.ViewHeight)
+            {
+                Config c = config.Clone();
+                c.ViewHeight = wheelHeight;
+                if (!Apply(c)) return;
+                viewHeight.Value = wheelHeight;
+            }
+            view.ApplyNow();
+            if (view.TakeHeightChanged()) runtime.NudgeZoom();
+        }
+
+        private void ShowGame()
+        {
+            gamePath.Text = config.GamePath.Length > 0 ? config.GamePath : "（未找到，请选择 War3.exe）";
+            windowed.Checked = config.GameWindowed;
+        }
+
+        private bool ChooseGame()
+        {
+            using (var d = new OpenFileDialog { Title = "选择游戏目录里的 War3.exe", Filter = "魔兽争霸3|War3.exe;Frozen Throne.exe|程序|*.exe" })
+            {
+                if (System.IO.File.Exists(config.GamePath)) d.InitialDirectory = System.IO.Path.GetDirectoryName(config.GamePath);
+                if (d.ShowDialog(this) != DialogResult.OK) return false;
+                Config c = config.Clone();
+                c.GamePath = d.FileName;
+                if (!Apply(c)) return false;
+                ShowGame();
+                return true;
+            }
+        }
+
+        private void LaunchGame()
+        {
+            if (GameRunning()) { MessageBox.Show(this, "游戏已经在运行。", "启动游戏"); return; }
+            if (!System.IO.File.Exists(config.GamePath) && !ChooseGame()) return;
+            try { Launcher.Start(config.GamePath, config.GameWindowed); }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                if (ex.NativeErrorCode != 1223) // 1223：用户在系统提示中选择了“否”
+                    MessageBox.Show(this, "启动失败：" + ex.Message + "\n" + config.GamePath, "启动游戏", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private bool GameRunning()
+        {
+            foreach (string n in config.ProcessNames)
+            {
+                var ps = Process.GetProcessesByName(n);
+                foreach (var p in ps) p.Dispose();
+                if (ps.Length > 0) return true;
+            }
+            return false;
+        }
+
+        // ---------- 方案 ----------
+
+        /// <summary>离开当前方案前处理未保存的修改。返回 false 表示用户取消。</summary>
+        private bool ResolveUnsaved()
+        {
+            if (!Dirty) return true;
+            var r = MessageBox.Show(this, "当前方案有未保存的修改，要保存吗？", "FarSeer 先知", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (r == DialogResult.Yes) return SaveFromUi(true);
+            return r == DialogResult.No;
+        }
+
+        private void SwitchFromUi(string name)
+        {
+            if (name != config.ActiveProfile && ResolveUnsaved())
+            {
+                string error = UseProfile(name);
+                if (error != null) MessageBox.Show(this, error, "无法切换方案", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            profiles.SelectedItem = config.ActiveProfile;
+        }
+
+        /// <summary>切换并保存。成功返回 null，否则返回原因。</summary>
+        private string UseProfile(string name)
+        {
+            Config c = config.Clone();
+            try { c.Use(name); }
+            catch (System.IO.InvalidDataException ex) { return ex.Message; }
+            var errors = c.Validate(null);
+            if (errors.Count > 0) return string.Join("\n", errors);
+            if (!Apply(c)) return "配置写入失败";
+            LoadToUi(c);
+            return null;
+        }
+
+        /// <summary>游戏里按热键切到下一个方案：第几个方案就响几声。不弹窗，以免打断游戏。</summary>
+        private void NextProfileFromGame()
+        {
+            int i = config.Profiles.FindIndex(p => p.Name == config.ActiveProfile);
+            int next = (i + 1) % config.Profiles.Count;
+            bool ok = !Dirty && (next == i || UseProfile(config.Profiles[next].Name) == null);
+            if (!config.Sound) return;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                if (!ok) { Console.Beep(300, 400); return; }
+                for (int n = 0; n <= next; n++) { Console.Beep(1600, 70); System.Threading.Thread.Sleep(70); }
+            });
+        }
+
+        private void AddProfile(Profile p)
+        {
+            Config c = config.Clone();
+            string name = p.Name;
+            for (int n = 2; c.Find(name) != null; n++) name = p.Name + " " + n;
+            p.Name = name;
+            c.Profiles.Add(p);
+            string error = null;
+            try { c.Use(name); error = string.Join("\n", c.Validate(null)); }
+            catch (System.IO.InvalidDataException ex) { error = ex.Message; }
+            if (error.Length > 0) { MessageBox.Show(this, error, "无法添加方案", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (Apply(c)) LoadToUi(c);
+        }
+
+        private void NewProfile()
+        {
+            if (!ResolveUnsaved()) return;
+            string name = AskName();
+            if (name != null) AddProfile(config.Capture(name));
+        }
+
+        private string AskName()
+        {
+            using (var f = new Form { Text = "新建方案", Font = Font, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+                MaximizeBox = false, MinimizeBox = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink })
+            {
+                var box = new TextBox { Width = 260, MaxLength = 40 };
+                var ok = new Button { Text = "确定", DialogResult = DialogResult.OK, AutoSize = true };
+                var p = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(12) };
+                p.Controls.Add(new Label { Text = "方案名称（例如：五虎将后传）。会复制当前键位。", AutoSize = true });
+                p.Controls.Add(box); p.Controls.Add(ok);
+                f.Controls.Add(p); f.AcceptButton = ok;
+                return f.ShowDialog(this) == DialogResult.OK && box.Text.Trim().Length > 0 ? box.Text.Trim() : null;
+            }
+        }
+
+        private void DeleteProfile()
+        {
+            if (config.Profiles.Count == 1) { MessageBox.Show(this, "至少要保留一个方案。", "删除方案"); return; }
+            if (MessageBox.Show(this, "删除方案“" + config.ActiveProfile + "”？此操作不能撤销。", "删除方案", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+            Config c = config.Clone();
+            c.Profiles.RemoveAll(p => p.Name == c.ActiveProfile);
+            try { c.Use(c.Profiles[0].Name); }
+            catch (System.IO.InvalidDataException ex) { MessageBox.Show(this, ex.Message, "删除方案"); return; }
+            var errors = c.Validate(null);
+            if (errors.Count > 0) { MessageBox.Show(this, string.Join("\n", errors), "删除方案"); return; }
+            if (Apply(c)) LoadToUi(c);
+        }
+
+        private void ExportProfile()
+        {
+            if (!ResolveUnsaved()) return;
+            using (var d = new SaveFileDialog { Filter = "改键方案|*.json", FileName = string.Join("_", config.ActiveProfile.Split(System.IO.Path.GetInvalidFileNameChars())) + ".json" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                try { Config.ExportProfile(config.Find(config.ActiveProfile), d.FileName); }
+                catch (Exception ex) { MessageBox.Show(this, "导出失败：" + ex.Message, "导出方案"); }
+            }
+        }
+
+        private void ImportProfile()
+        {
+            if (!ResolveUnsaved()) return;
+            using (var d = new OpenFileDialog { Filter = "改键方案|*.json" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                Profile p;
+                try { p = Config.ImportProfile(d.FileName); }
+                catch (Exception ex) { MessageBox.Show(this, "导入失败：" + ex.Message, "导入方案"); return; }
+                AddProfile(p);
+            }
+        }
+
+        private void EditResolution()
+        {
+            Action<Size> remember = s =>
+            {
+                Config c = config.Clone();
+                c.OriginalWidth = s.Width; c.OriginalHeight = s.Height;
+                if (!Apply(c)) throw new System.IO.IOException("无法保存原始分辨率，已取消修改");
+            };
+            using (var f = new ResolutionForm(new Size(config.OriginalWidth, config.OriginalHeight), GameRunning, remember)) f.ShowDialog(this);
+        }
+
+        private bool Apply(Config c)
+        {
+            try { c.Save(configPath); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "配置写入失败：" + ex.Message, "无法保存", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
+            }
+            config = c;
+            runtime.Engine.SetConfig(c);
+            view.SetConfig(c);
+            return true;
+        }
+
+        private static bool ReadNativeBars()
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(GameplayKey))
+                return k != null && Equals(k.GetValue("healthbars"), 1);
+        }
+
+        private static void WriteNativeBars(bool on)
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(GameplayKey))
+                k.SetValue("healthbars", on ? 1 : 0, RegistryValueKind.DWord);
+        }
+
+        private void ToggleCalibration()
+        {
+            calibrationStep = calibrationStep == 0 ? 1 : 0;
+            runtime.Engine.Calibrating = calibrationStep != 0;
+            calibrate.Text = calibrationStep == 0 ? "校准技能栏位置" : "取消校准";
+            if (calibrationStep == 1)
+                MessageBox.Show(this, "切回游戏并选中一个英雄，然后：\n\n"
+                    + "1. 鼠标指向技能栏【左上角】那一格的正中，按 Insert\n"
+                    + "2. 鼠标指向技能栏【右下角】那一格的正中，再按 Insert\n\n"
+                    + "每次记录都会响一声。完成后开启改键，按 Ctrl+Insert 可让鼠标依次走过 12 个技能格和 6 个包裹格来检查（不会点击）。",
+                    "校准技能栏位置");
+        }
+
+        private void OnCalibrated(double x, double y)
+        {
+            if (calibrationStep == 0) return;
+            if (calibrationStep == 1)
+            {
+                firstX = x; firstY = y; calibrationStep = 2;
+                System.Media.SystemSounds.Beep.Play();
+                return;
+            }
+            Config c = config.Clone();
+            c.GridLeft = firstX; c.GridTop = firstY; c.GridRight = x; c.GridBottom = y;
+            if (c.Validate(null).Count > 0)
+            {
+                calibrationStep = 1; // 位置不合理，从第一步重来
+                System.Media.SystemSounds.Hand.Play();
+                return;
+            }
+            if (Apply(c)) System.Media.SystemSounds.Asterisk.Play();
+            ToggleCalibration();
+        }
+
+        private void UpdateStatus()
+        {
+            // 刚切回游戏时它还不接收滚轮，稳定约 1.5 秒后再让镜头移到设定高度。
+            activeTicks = runtime.GameActive ? activeTicks + 1 : 0;
+            if (activeTicks >= 6 && !runtime.Engine.Chat && view.TakeHeightChanged()) runtime.NudgeZoom();
+            string text; Color color;
+            bool on = runtime.Engine.On;
+            if (runtime.NeedsAdmin) { text = "游戏以管理员身份运行，改键无法生效，请点“以管理员身份重启”"; color = Color.Firebrick; }
+            else if (calibrationStep > 0) { text = "校准中：请在游戏里指向" + (calibrationStep == 1 ? "左上角" : "右下角") + "格子按 Insert"; color = Color.DarkOrange; }
+            else if (!on) { text = "改键已暂停，进入游戏地图后按 " + config.ToggleKey + " 开启"; color = Color.Gray; }
+            else if (runtime.Engine.Chat) { text = "聊天中，改键暂停（误判时按 " + config.ToggleKey + " 恢复）"; color = Color.DarkOrange; }
+            else { text = "改键已开启（" + config.ActiveProfile + "），按 " + config.ToggleKey + " 暂停"; color = Color.ForestGreen; }
+
+            admin.Visible = runtime.NeedsAdmin || view.NeedsAdmin;
+            viewStatus.Text = view.Status;
+            viewStatus.ForeColor = view.NeedsAdmin ? Color.Firebrick : Color.Gray;
+            if (status.Text == text) return;
+            status.Text = text; status.ForeColor = color;
+            tray.Icon = StateIcon(color);
+            tray.Text = text.Length > 60 ? text.Substring(0, 60) : text;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool DestroyIcon(IntPtr h);
+
+        private Icon StateIcon(Color color)
+        {
+            Icon icon;
+            if (icons.TryGetValue(color, out icon)) return icon;
+            using (var bmp = new Bitmap(32, 32))
+            {
+                using (var gr = Graphics.FromImage(bmp))
+                using (var b = new SolidBrush(color))
+                using (var f = new Font("Arial", 18, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                {
+                    gr.FillRectangle(b, 0, 0, 32, 32);
+                    gr.DrawString("W3", f, Brushes.White, new RectangleF(-4, 0, 40, 32), sf);
+                }
+                IntPtr h = bmp.GetHicon();
+                using (var tmp = Icon.FromHandle(h)) icon = (Icon)tmp.Clone();
+                DestroyIcon(h);
+            }
+            icons[color] = icon;
+            return icon;
+        }
+
+        private void RestartAsAdmin()
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--wait " + Process.GetCurrentProcess().Id)
+                { Verb = "runas", UseShellExecute = true });
+                Close();
+            }
+            catch (System.ComponentModel.Win32Exception) { } // 用户在系统提示中选择了“否”
+        }
+
+        private void ShowWindow() { Show(); WindowState = FormWindowState.Normal; Activate(); }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (WindowState == FormWindowState.Minimized) Hide();
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            timer.Stop(); wheelTimer.Stop();
+            tray.Visible = false;
+            tray.Dispose();
+            base.OnFormClosed(e);
+        }
+    }
+}

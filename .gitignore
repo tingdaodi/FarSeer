@@ -1,0 +1,16 @@
+# 编译结果和个人配置
+/bin/
+/obj/
+config.json
+*.exe
+*.pdb
+
+# 编辑器
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# 本地工具设置
+.claude/
