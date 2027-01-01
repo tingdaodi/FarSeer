@@ -43,7 +43,19 @@
 - 64 位 Windows，需要 .NET Framework 4.x（Windows 10 和 11 自带）
 - 自备《魔兽争霸3：冰封王座》
 
-### 编译
+### 下载
+
+到 [Releases](https://github.com/tingdaodi/FarSeer/releases) 下载 `FarSeer.exe`，放进一个单独的文件夹就能用，不需要安装。设置会保存在同一个文件夹的 `config.json` 里。
+
+程序没有数字签名，Windows 或杀毒软件可能会提示风险。运行前可以核对校验值，和发布页上的 SHA-256 一致，说明文件没有被改过：
+
+```powershell
+Get-FileHash .\FarSeer.exe -Algorithm SHA256
+```
+
+不放心的话，也可以按下面的方法自己编译。
+
+### 自己编译
 
 1. 下载源码：点仓库页面的 **Code → Download ZIP** 并解压，或者用 git：
 
@@ -61,7 +73,7 @@
 
 ### 第一次使用
 
-1. 运行 `bin\FarSeer.exe`，改好键位，勾选需要的功能，点“保存并应用”。
+1. 运行 `FarSeer.exe`（自己编译的在 `bin` 文件夹里），改好键位，勾选需要的功能，点“保存并应用”。
 2. 点“启动游戏”。没有自动找到游戏时，先点“选择游戏目录”。
 3. 进入地图后按 `Home` 开启改键，再按一次暂停。需要打字时请先暂停。
 4. 如果按键点错了格子，用“校准技能栏位置”校准一次，步骤见[使用说明](docs/usage.md#校准技能栏位置)。
