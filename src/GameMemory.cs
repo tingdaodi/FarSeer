@@ -36,10 +36,26 @@ namespace FarSeer
             public uint Stamp, Size;      // Game.dll 文件头里的编译时间和映像大小
             public uint[] Heights;        // 默认镜头距离 1650.0 所在位置
             public uint Code, Constant;   // 投影矩阵函数里的一段；函数后面未使用的对齐空位
-            public uint Visibility;       // 开新图时读取“可见度”选项的一段
+            public Swap[] Reveal;         // 开全图要替换的几处
             public byte[] Original;       // Code 处的原始指令
             public byte[] Before, After;  // 新指令 = Before + 常数地址 + After，与原指令等长
         }
+
+        /// <summary>一处等长替换：Off 是原始指令，On 是开全图时的指令。</summary>
+        private sealed class Swap
+        {
+            public readonly uint At; public readonly byte[] Off, On;
+            public Swap(uint at, string off, string on) { At = at; Off = Hex(off); On = Hex(on); }
+        }
+
+        // 游戏建图选项里的可见度：1 隐藏地形，2 已探索，4 始终可见，8 默认。
+        // 原指令“读取选项”换成等长的“选项 = 4”，其余仍由游戏按自己的流程完成。
+        private const string AskVisibility = "8B4630 8B4038 A808 775E A802 7622", AlwaysVisible = "8B4630 B00490 A808 775E A802 7622";
+
+        // 地图脚本的 FogEnable、FogMaskEnable：很多 RPG 一开局就用它们重新打开迷雾。
+        // 把“传入脚本给的参数”换成“传入 0（关闭）”。秘籍不经过这两个函数，仍可切换。
+        private const string Ask127 = "FF7508 8B4934 E8", Zero127 = "6A0090 8B4934 E8";
+        private const string Ask124 = "8B442404 8B0D", Zero124 = "33C06690 8B0D";
 
         private static readonly Version[] Versions =
         {
@@ -48,7 +64,8 @@ namespace FarSeer
                 Name = "1.27a", Stamp = 0x56BD0E1C, Size = 0xCD8000,
                 // 滚轮缩放表第 0 级；镜头重置；镜头创建
                 Heights = new uint[] { 0x9714D0, 0x3434D5, 0x344BD9 },
-                Code = 0xD3267, Constant = 0xD32D4, Visibility = 0x1C82AA,
+                Code = 0xD3267, Constant = 0xD32D4,
+                Reveal = new[] { new Swap(0x1C82AA, AskVisibility, AlwaysVisible), new Swap(0x1E0B79, Ask127, Zero127), new Swap(0x1E0BAB, Ask127, Zero127) },
                 Original = Hex("C7460C00000000 F30F594D0C C7461C00000000 C7462C0000803F C7463C00000000"),
                 // 清零改用较短写法，省出的空间放一条乘法：横向比例 × 常数
                 Before = Hex("33C0 89460C F30F594D0C F30F590D"),
@@ -58,18 +75,14 @@ namespace FarSeer
             {
                 Name = "1.24e", Stamp = 0x4B88323B, Size = 0xBD4000,
                 Heights = new uint[] { 0x9485BC },
-                Code = 0x7B6EFE, Constant = 0x7B6F68, Visibility = 0x3B1552,
+                Code = 0x7B6EFE, Constant = 0x7B6F68,
+                Reveal = new[] { new Swap(0x3B1552, AskVisibility, AlwaysVisible), new Swap(0x3BBD20, Ask124, Zero124), new Swap(0x3BBD50, Ask124, Zero124) },
                 Original = Hex("D84C2410 D95C2410 D9442410"),
                 // 原来的“存回再读出”只是取整到单精度，换成乘常数
                 Before = Hex("D84C2410 D80D"),
                 After = Hex("6690")
             }
         };
-
-        // 游戏建图选项里的可见度：1 隐藏地形，2 已探索，4 始终可见，8 默认。
-        // 原指令“读取选项”换成等长的“选项 = 4”，其余仍由游戏按自己的流程完成。
-        private static readonly byte[] AskVisibility = Hex("8B4630 8B4038 A808 775E A802 7622");
-        private static readonly byte[] AlwaysVisible = Hex("8B4630 B00490 A808 775E A802 7622");
 
         private static readonly byte[] Padding = { 0xCC, 0xCC, 0xCC, 0xCC };
 
@@ -83,8 +96,9 @@ namespace FarSeer
         public bool InCode(uint address)
         {
             uint at = address - module; // 小于 module 时会绕回成很大的数，不影响判断
-            return at >= version.Code && at < version.Code + version.Original.Length
-                || at >= version.Visibility && at < version.Visibility + AskVisibility.Length;
+            if (at >= version.Code && at < version.Code + version.Original.Length) return true;
+            foreach (Swap s in version.Reveal) if (at >= s.At && at < s.At + s.Off.Length) return true;
+            return false;
         }
 
         public ViewPatch(IMemory memory, uint module)
@@ -112,7 +126,7 @@ namespace FarSeer
         }
 
         /// <summary>
-        /// 写入镜头高度、横向系数（1 表示不修正）和开图时是否始终可见。默认值即还原成原始字节。
+        /// 写入镜头高度、横向系数（1 表示不修正）和是否开全图。默认值即还原成原始字节。
         /// 先核对全部位置，任何一处不认识就抛异常，一个字节都不写。
         /// </summary>
         public void Apply(float height, float wide, bool reveal = false)
@@ -133,11 +147,14 @@ namespace FarSeer
             // 空位里只应是 CC；若是我们的常数（上次写到一半）也可以接着用。
             if (!Same(constant, Padding) && !(old >= 1 && old <= 4)) throw Unknown("投影常数", version.Constant);
 
-            byte[] visibility = memory.Read(module + version.Visibility, AskVisibility.Length);
-            if (!Same(visibility, AskVisibility) && !Same(visibility, AlwaysVisible)) throw Unknown("可见度选项", version.Visibility);
+            foreach (Swap s in version.Reveal)
+            {
+                byte[] now = memory.Read(module + s.At, s.Off.Length);
+                if (!Same(now, s.Off) && !Same(now, s.On)) throw Unknown("迷雾代码", s.At);
+            }
 
             foreach (uint at in version.Heights) Put(at, BitConverter.GetBytes(height));
-            Put(version.Visibility, reveal ? AlwaysVisible : AskVisibility);
+            foreach (Swap s in version.Reveal) Put(s.At, reveal ? s.On : s.Off);
             if (wide > 1)
             {
                 Put(version.Constant, BitConverter.GetBytes(wide)); // 先有常数，再启用指令

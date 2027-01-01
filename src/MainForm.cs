@@ -92,7 +92,7 @@ namespace FarSeer
         public MainForm(Runtime runtime, GameView view, Config config, string configPath)
         {
             this.runtime = runtime; this.view = view; this.config = config; this.configPath = configPath;
-            Text = "FarSeer 先知 V3.8 - 魔兽争霸3 单机改键与画面助手";
+            Text = "FarSeer 先知 V3.9 - 魔兽争霸3 单机改键与画面助手";
             Font = new Font("Microsoft YaHei UI", 9F);
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;

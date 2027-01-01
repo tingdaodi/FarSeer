@@ -284,6 +284,8 @@ namespace FarSeer
                 "C7 46 0C 00 00 00 00 F3 0F 59 4D 0C C7 46 1C 00 00 00 00 C7 46 2C 00 00 80 3F C7 46 3C 00 00 00 00", 0xD32D4);
             var b = Image(at, 0x4B88323B, 0xBD4000, new[] { 0x9485BC }, 0x7B6EFE, "D8 4C 24 10 D9 5C 24 10 D9 44 24 10", 0x7B6F68);
             a.Put(0x1C82AA, "8B 46 30 8B 40 38 A8 08 77 5E A8 02 76 22"); b.Put(0x3B1552, "8B 46 30 8B 40 38 A8 08 77 5E A8 02 76 22");
+            foreach (int f in new[] { 0x1E0B79, 0x1E0BAB }) a.Put(f, "FF 75 08 8B 49 34 E8");
+            foreach (int f in new[] { 0x3BBD20, 0x3BBD50 }) b.Put(f, "8B 44 24 04 8B 0D");
             byte[] a0 = (byte[])a.Data.Clone(), b0 = (byte[])b.Data.Clone();
 
             new ViewPatch(a, at).Apply(1650, 1); Eq(0, a.Writes, "defaults write nothing");
@@ -299,16 +301,22 @@ namespace FarSeer
             Eq("D8-4C-24-10-D8-0D-68-6F-7B-10-66-90", Bytes(b, 0x7B6EFE, 12), "1.24e code");
             new ViewPatch(b, at).Apply(1650, 1); Eq(true, b.Data.SequenceEqual(b0), "1.24e restored byte for byte");
 
-            foreach (var x in new[] { new { m = a, o = a0, rva = 0x1C82AA }, new { m = b, o = b0, rva = 0x3B1552 } })
+            foreach (var x in new[] { new { m = a, o = a0, rva = 0x1C82AA, fog = new[] { 0x1E0B79, 0x1E0BAB }, zero = "6A-00-90-8B-49-34-E8" }, new { m = b, o = b0, rva = 0x3B1552, fog = new[] { 0x3BBD20, 0x3BBD50 }, zero = "33-C0-66-90-8B-0D" } })
             {
                 var patch = new ViewPatch(x.m, at); patch.Apply(1650, 1, true);
                 Eq("8B-46-30-B0-04-90-A8-08-77-5E-A8-02-76-22", Bytes(x.m, x.rva, 14), "reveal code " + patch.VersionName);
                 Eq("True,True,False,False", patch.InCode(at + (uint)x.rva) + "," + patch.InCode(at + (uint)x.rva + 13) + "," + patch.InCode(at + (uint)x.rva + 14) + "," + patch.InCode(at - 1), "reveal code range");
+                foreach (int f in x.fog)
+                {
+                    Eq(x.zero, Bytes(x.m, f, (x.zero.Length + 1) / 3), "map script cannot turn fog back on " + patch.VersionName);
+                    Eq("True,False", patch.InCode(at + (uint)f) + "," + patch.InCode(at + (uint)f - 1), "fog code range");
+                }
                 patch.Apply(1650, 1); Eq(true, x.m.Data.SequenceEqual(x.o), "reveal restored byte for byte");
             }
 
             w = a.Writes;
             a.Data[0x1C82AD] ^= 1; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(1650, 1, true)), "odd visibility code rejected"); a.Data[0x1C82AD] ^= 1;
+            a.Data[0x1E0BAB] ^= 1; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(1650, 1, true)), "odd fog code rejected"); a.Data[0x1E0BAB] ^= 1;
             a.Data[0xD3270] ^= 1; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(2000, 1.5f)), "changed code rejected"); a.Data[0xD3270] ^= 1;
             a.Data[0xD32D5] = 0; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(2000, 1.5f)), "used padding rejected"); a.Data[0xD32D5] = 0xCC;
             a.Data[0x344BDC] = 0; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(2000, 1.5f)), "odd height rejected"); a.Data[0x344BDC] = 0x44;
