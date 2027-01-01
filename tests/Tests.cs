@@ -40,7 +40,7 @@ namespace FarSeer
         private static int Main(string[] args)
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
-            Keys_(); Grid(); Items(); ChatAndToggle(); Learn(); Misc(); Smart(); Profiles(); Resolution(); ConfigFile(); View(); Launch(); Icons(); ClickTests.Run(Eq);
+            Keys_(); Grid(); Items(); ChatAndToggle(); Learn(); Misc(); Smart(); Profiles(); Resolution(); ConfigFile(); View(); Launch(); Icons(); FontTests.Run(Eq); ClickTests.Run(Eq);
             if (args.Contains("--e2e")) E2E.Run(Eq);
             Console.WriteLine("passed " + passed + ", failed " + failed);
             return failed == 0 ? 0 : 1;

@@ -92,7 +92,7 @@ namespace FarSeer
         public MainForm(Runtime runtime, GameView view, Config config, string configPath)
         {
             this.runtime = runtime; this.view = view; this.config = config; this.configPath = configPath;
-            Text = "FarSeer 先知 V3.7 - 魔兽争霸3 单机改键与画面助手";
+            Text = "FarSeer 先知 V3.8 - 魔兽争霸3 单机改键与画面助手";
             Font = new Font("Microsoft YaHei UI", 9F);
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -211,12 +211,14 @@ namespace FarSeer
             };
             var resolution = MakeButton("分辨率");
             resolution.Click += delegate { EditResolution(); };
+            var gameFont = MakeButton("更换字体");
+            gameFont.Click += delegate { EditFont(); };
             var change = MakeButton("更换图标");
             change.Click += delegate { using (var f = new IconForm(config.Icon, ChangeIcon)) f.ShowDialog(this); };
             calibrate.Click += delegate { ToggleCalibration(); };
             admin.Click += delegate { RestartAsAdmin(); };
             admin.Visible = false;
-            buttons.Controls.AddRange(new Control[] { admin, change, copy, resolution, calibrate, defaults, save });
+            buttons.Controls.AddRange(new Control[] { admin, change, copy, gameFont, resolution, calibrate, defaults, save });
             root.Controls.Add(buttons, 0, 6);
             root.SetColumnSpan(buttons, 2);
             Controls.Add(root);
@@ -512,6 +514,22 @@ namespace FarSeer
                 if (!Apply(c)) throw new System.IO.IOException("无法保存原始分辨率，已取消修改");
             };
             using (var f = new ResolutionForm(new Size(config.OriginalWidth, config.OriginalHeight), GameRunning, remember)) f.ShowDialog(this);
+        }
+
+        private void EditFont()
+        {
+            if (!System.IO.File.Exists(config.GamePath) && !ChooseGame()) return;
+            string directory = System.IO.Path.GetDirectoryName(config.GamePath);
+            Cursor = Cursors.WaitCursor; // 要逐个检查已安装的字体
+            try
+            {
+                string problem = GameFont.Unsupported(directory);
+                if (problem != null) { MessageBox.Show(this, "不能更换字体：" + problem + "。\n" + directory, "更换游戏字体"); return; }
+                using (var f = new FontForm(directory, GameRunning)) { Cursor = Cursors.Default; f.ShowDialog(this); }
+            }
+            catch (System.IO.IOException ex) { MessageBox.Show(this, "读取游戏目录失败：" + ex.Message, "更换游戏字体"); }
+            catch (UnauthorizedAccessException ex) { MessageBox.Show(this, "读取游戏目录失败：" + ex.Message, "更换游戏字体"); }
+            finally { Cursor = Cursors.Default; }
         }
 
         private bool Apply(Config c)
