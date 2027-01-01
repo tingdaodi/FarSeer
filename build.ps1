@@ -12,7 +12,9 @@ New-Item -ItemType Directory -Force $bin | Out-Null
 $common = @('/nologo', '/codepage:65001', '/utf8output', '/platform:anycpu', '/optimize+', '/warn:4',
     "/win32manifest:$src\app.manifest",
     '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
-    '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll')
+    '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll',
+    "/win32icon:$PSScriptRoot\icons\Eye.ico")
+Get-ChildItem (Join-Path $PSScriptRoot 'icons') -Filter *.ico | ForEach-Object { $common += "/resource:$($_.FullName),FarSeer.icons.$($_.Name)" }
 
 & $csc @common /target:winexe "/out:$bin\FarSeer.exe" "$src\*.cs"
 if ($LASTEXITCODE -ne 0) { throw '编译失败' }

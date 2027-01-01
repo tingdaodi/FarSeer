@@ -40,7 +40,7 @@ namespace FarSeer
         private static int Main(string[] args)
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
-            Keys_(); Grid(); Items(); ChatAndToggle(); Learn(); Misc(); Smart(); Profiles(); Resolution(); ConfigFile(); View(); Launch(); ClickTests.Run(Eq);
+            Keys_(); Grid(); Items(); ChatAndToggle(); Learn(); Misc(); Smart(); Profiles(); Resolution(); ConfigFile(); View(); Launch(); Icons(); ClickTests.Run(Eq);
             if (args.Contains("--e2e")) E2E.Run(Eq);
             Console.WriteLine("passed " + passed + ", failed " + failed);
             return failed == 0 ? 0 : 1;
@@ -223,6 +223,30 @@ namespace FarSeer
                 Eq(true, problem != null && File.Exists(p + ".bad"), "corrupt file backed up");
             }
             finally { Directory.Delete(dir, true); }
+        }
+
+        private static void Icons()
+        {
+            Eq("Eye", new Config().Icon, "default icon"); Eq(AppIcon.Names.Length, AppIcon.Titles.Length, "every icon has a title");
+            var seen = new HashSet<string>();
+            foreach (string name in AppIcon.Names)
+                foreach (int size in new[] { 16, 24, 32, 72, 256 })
+                    using (var b = AppIcon.Draw(name, size))
+                    {
+                        Eq(size, b.Width, name + " size"); Eq(255, (int)b.GetPixel(size / 2, size / 2).A, name + " " + size + " opaque centre");
+                        Eq(0, (int)b.GetPixel(0, 0).A, name + " " + size + " transparent corner");
+                        if (size == 32) seen.Add(string.Join(",", from x in Enumerable.Range(0, 32) from y in Enumerable.Range(0, 32) select b.GetPixel(x, y).ToArgb()));
+                    }
+            Eq(AppIcon.Names.Length, seen.Count, "icons all differ");
+            foreach (string bad in new[] { null, "", "eye", "..\\x" }) Eq("Eye", AppIcon.Valid(bad), "unknown icon falls back");
+
+            string path = Path.Combine(Path.GetTempPath(), "FarSeer.icon." + Guid.NewGuid().ToString("N") + ".json"), problem;
+            try
+            {
+                new Config { Icon = "Wolf" }.Save(path); Eq("Wolf", Config.Load(path, out problem).Icon, "icon saved"); Eq(null, problem, "icon config ok");
+                File.WriteAllText(path, File.ReadAllText(path).Replace("\"Icon\"", "\"Other\"")); Eq("Eye", Config.Load(path, out problem).Icon, "older config gets default icon"); Eq(null, problem, "older config ok");
+            }
+            finally { File.Delete(path); }
         }
 
         private static void Launch()

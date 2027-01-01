@@ -42,6 +42,8 @@ namespace FarSeer
         public bool WideFix { get; set; }
         // 开新图时让游戏按“始终可见”开局（单人）。
         public bool RevealMap { get; set; }
+        // 窗口和托盘图标的名称，见 AppIcon.Names。
+        public string Icon { get; set; }
         // 启动游戏用的程序路径；空表示未找到。
         public string GamePath { get; set; }
         public bool GameWindowed { get; set; }
@@ -94,6 +96,7 @@ namespace FarSeer
             ClickDelayMs = 30;
             ViewHeight = 2000;
             GamePath = "";
+            Icon = "Eye";
             GridLeft = 0.798; GridTop = 0.817; GridRight = 0.959; GridBottom = 0.960;
             ItemLeft = 0.667; ItemTop = 0.841; ItemRight = 0.718; ItemBottom = 0.972;
             ProcessNames = new[] { "war3" };

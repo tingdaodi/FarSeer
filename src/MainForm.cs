@@ -83,14 +83,16 @@ namespace FarSeer
         private int wheelHeight;
         private readonly TextBox gamePath = new TextBox { ReadOnly = true, Width = 600, Anchor = AnchorStyles.Left };
         private readonly CheckBox windowed = Check("窗口模式");
-        private readonly Dictionary<Color, Icon> icons = new Dictionary<Color, Icon>();
+        private readonly Dictionary<Color, Icon> icons = new Dictionary<Color, Icon>(); // 当前图标在各状态下的托盘图标
+        private Color stateColor = Color.Gray;
+        private Icon windowIcon;
         private double firstX, firstY;
         private int calibrationStep;
 
         public MainForm(Runtime runtime, GameView view, Config config, string configPath)
         {
             this.runtime = runtime; this.view = view; this.config = config; this.configPath = configPath;
-            Text = "FarSeer 先知 V3.6 - 魔兽争霸3 单机改键与画面助手";
+            Text = "FarSeer 先知 V3.7 - 魔兽争霸3 单机改键与画面助手";
             Font = new Font("Microsoft YaHei UI", 9F);
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -103,6 +105,7 @@ namespace FarSeer
             BuildLayout();
             ShowGame();
             LoadToUi(config);
+            RefreshIcon();
             nativeBars.Checked = ReadNativeBars();
 
             runtime.Calibrated += (x, y) => BeginInvoke((Action)(() => OnCalibrated(x, y)));
@@ -208,10 +211,12 @@ namespace FarSeer
             };
             var resolution = MakeButton("分辨率");
             resolution.Click += delegate { EditResolution(); };
+            var change = MakeButton("更换图标");
+            change.Click += delegate { using (var f = new IconForm(config.Icon, ChangeIcon)) f.ShowDialog(this); };
             calibrate.Click += delegate { ToggleCalibration(); };
             admin.Click += delegate { RestartAsAdmin(); };
             admin.Visible = false;
-            buttons.Controls.AddRange(new Control[] { admin, copy, resolution, calibrate, defaults, save });
+            buttons.Controls.AddRange(new Control[] { admin, change, copy, resolution, calibrate, defaults, save });
             root.Controls.Add(buttons, 0, 6);
             root.SetColumnSpan(buttons, 2);
             Controls.Add(root);
@@ -587,6 +592,7 @@ namespace FarSeer
             viewStatus.ForeColor = view.NeedsAdmin ? Color.Firebrick : Color.Gray;
             if (status.Text == text) return;
             status.Text = text; status.ForeColor = color;
+            stateColor = color;
             tray.Icon = StateIcon(color);
             tray.Text = text.Length > 60 ? text.Substring(0, 60) : text;
         }
@@ -594,19 +600,42 @@ namespace FarSeer
         [DllImport("user32.dll")]
         private static extern bool DestroyIcon(IntPtr h);
 
+        private bool ChangeIcon(string name)
+        {
+            Config c = config.Clone();
+            c.Icon = name;
+            if (!Apply(c)) return false;
+            RefreshIcon();
+            return true;
+        }
+
+        /// <summary>按设置更换窗口和托盘图标。</summary>
+        private void RefreshIcon()
+        {
+            Icon oldWindow = windowIcon;
+            var oldTray = new List<Icon>(icons.Values);
+            icons.Clear();
+            Icon = windowIcon = AppIcon.Load(config.Icon);
+            tray.Icon = StateIcon(stateColor);
+            if (oldWindow != null) oldWindow.Dispose();
+            foreach (Icon i in oldTray) i.Dispose();
+        }
+
+        /// <summary>托盘图标：当前图标，右下角的圆点表示改键状态。</summary>
         private Icon StateIcon(Color color)
         {
             Icon icon;
             if (icons.TryGetValue(color, out icon)) return icon;
-            using (var bmp = new Bitmap(32, 32))
+            int n = SystemInformation.SmallIconSize.Width;
+            using (var bmp = AppIcon.Draw(config.Icon, n))
             {
                 using (var gr = Graphics.FromImage(bmp))
                 using (var b = new SolidBrush(color))
-                using (var f = new Font("Arial", 18, FontStyle.Bold, GraphicsUnit.Pixel))
-                using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                 {
-                    gr.FillRectangle(b, 0, 0, 32, 32);
-                    gr.DrawString("W3", f, Brushes.White, new RectangleF(-4, 0, 40, 32), sf);
+                    gr.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    float d = n * 0.5f, edge = n / 16f;
+                    gr.FillEllipse(Brushes.White, n - d, n - d, d, d);
+                    gr.FillEllipse(b, n - d + edge, n - d + edge, d - 2 * edge, d - 2 * edge);
                 }
                 IntPtr h = bmp.GetHicon();
                 using (var tmp = Icon.FromHandle(h)) icon = (Icon)tmp.Clone();
