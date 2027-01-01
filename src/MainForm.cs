@@ -70,7 +70,8 @@ namespace FarSeer
         private readonly CheckBox revealMap = Check("开全图（单人，进新地图时自动生效）");
         private readonly CheckBox viewOn = Check("视野高度（游戏默认 1650）");
         private readonly NumericUpDown viewHeight = new NumericUpDown { Minimum = ViewPatch.MinHeight, Maximum = ViewPatch.MaxHeight, Increment = 50, Width = 80 };
-        private readonly CheckBox wideFix = Check("宽屏修正（人物不再被横向拉宽）");
+        private readonly CheckBox viewWheel = Check("游戏里用 Ctrl+滚轮调节");
+        private readonly CheckBox wideFix = Check("宽屏修正");
         private readonly Label viewStatus = new Label { AutoSize = true, MaximumSize = new Size(300, 0), Anchor = AnchorStyles.Left };
         private int activeTicks; // 游戏连续处于前台的时间，单位为 timer 的间隔
         private readonly NumericUpDown delay = new NumericUpDown { Minimum = 5, Maximum = 100, Dock = DockStyle.Fill };
@@ -92,7 +93,7 @@ namespace FarSeer
         public MainForm(Runtime runtime, GameView view, Config config, string configPath)
         {
             this.runtime = runtime; this.view = view; this.config = config; this.configPath = configPath;
-            Text = "FarSeer 先知 V3.9 - 魔兽争霸3 单机改键与画面助手";
+            Text = "FarSeer 先知 V3.10 - 魔兽争霸3 单机改键与画面助手";
             Font = new Font("Microsoft YaHei UI", 9F);
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -184,9 +185,12 @@ namespace FarSeer
             root.Controls.Add(Group("热键", keys), 1, 4);
 
             var vp = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-            foreach (Control c in new Control[] { viewOn, viewHeight, wideFix, viewStatus }) { c.Anchor = AnchorStyles.Left; vp.Controls.Add(c); }
-            tip.SetToolTip(viewOn, "在游戏里按住 Ctrl 滚动滚轮可直接调节：向前拉近，向后拉远，每格 100。\n在这里改数字并保存后，回到游戏一两秒镜头会自动移过去。\n地图自己设定镜头时以地图为准。");
-            tip.SetToolTip(wideFix, "只修正战场和模型；底部操作面板仍按原样拉伸。");
+            foreach (Control c in new Control[] { viewOn, viewHeight, viewWheel, wideFix, viewStatus }) { c.Anchor = AnchorStyles.Left; vp.Controls.Add(c); }
+            tip.SetToolTip(viewOn, "用“启动游戏”进入后自动生效，不受右边的滚轮开关影响。\n在这里改数字并保存后，回到游戏一两秒镜头会自动移过去。\n地图自己设定镜头时以地图为准。");
+            tip.SetToolTip(viewWheel, "勾选后，在游戏里按住 Ctrl 滚动滚轮可直接调节：向前拉近，向后拉远，每格 100。\n不勾选时，按住 Ctrl 滚动滚轮不起作用，防止误触。");
+            viewOn.CheckedChanged += delegate { viewWheel.Enabled = viewOn.Checked; };
+            viewWheel.Enabled = false;
+            tip.SetToolTip(wideFix, "人物不再被横向拉宽。\n只修正战场和模型；底部操作面板仍按原样拉伸。");
             Control viewGroup = Group("画面（会修改运行中的游戏内存；关闭本工具时还原）", vp);
             root.Controls.Add(viewGroup, 0, 5);
             root.SetColumnSpan(viewGroup, 2);
@@ -198,7 +202,7 @@ namespace FarSeer
             defaults.Click += delegate
             {
                 var d = new Config { GridLeft = config.GridLeft, GridTop = config.GridTop, GridRight = config.GridRight, GridBottom = config.GridBottom,
-                    ViewHeightOn = viewOn.Checked, ViewHeight = (int)viewHeight.Value, WideFix = wideFix.Checked, RevealMap = revealMap.Checked };
+                    ViewHeightOn = viewOn.Checked, ViewHeight = (int)viewHeight.Value, ViewWheel = viewWheel.Checked, WideFix = wideFix.Checked, RevealMap = revealMap.Checked };
                 LoadToUi(d);
             };
             var copy = MakeButton("复制诊断信息");
@@ -278,7 +282,7 @@ namespace FarSeer
             blockWin.Checked = c.BlockWin; lockMouse.Checked = c.LockMouse;
             learn.Checked = c.LearnRemap; startPaused.Checked = c.StartPaused; sound.Checked = c.Sound;
             delay.Value = c.ClickDelayMs;
-            viewOn.Checked = c.ViewHeightOn; viewHeight.Value = c.ViewHeight; wideFix.Checked = c.WideFix; revealMap.Checked = c.RevealMap;
+            viewOn.Checked = c.ViewHeightOn; viewHeight.Value = c.ViewHeight; viewWheel.Checked = c.ViewWheel; wideFix.Checked = c.WideFix; revealMap.Checked = c.RevealMap;
         }
 
         private Config FromUi()
@@ -292,7 +296,7 @@ namespace FarSeer
             c.BlockWin = blockWin.Checked; c.LockMouse = lockMouse.Checked;
             c.LearnRemap = learn.Checked; c.StartPaused = startPaused.Checked; c.Sound = sound.Checked;
             c.ClickDelayMs = (int)delay.Value;
-            c.ViewHeightOn = viewOn.Checked; c.ViewHeight = (int)viewHeight.Value; c.WideFix = wideFix.Checked; c.RevealMap = revealMap.Checked;
+            c.ViewHeightOn = viewOn.Checked; c.ViewHeight = (int)viewHeight.Value; c.ViewWheel = viewWheel.Checked; c.WideFix = wideFix.Checked; c.RevealMap = revealMap.Checked;
             c.StoreActive();
             return c;
         }
@@ -329,7 +333,7 @@ namespace FarSeer
 
         private void ApplyWheel()
         {
-            if (!config.ViewHeightOn) return;
+            if (!config.ViewHeightOn || !config.ViewWheel) return;
             if (wheelHeight != config.ViewHeight)
             {
                 Config c = config.Clone();

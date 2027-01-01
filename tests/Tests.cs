@@ -326,7 +326,8 @@ namespace FarSeer
 
             Eq(1f, ViewPatch.WideFactor(1024, 768), "4:3 factor"); Eq(1f, ViewPatch.WideFactor(1280, 1024), "narrow factor");
             Eq(1.3333f, (float)Math.Round(ViewPatch.WideFactor(3840, 2160), 4), "16:9 factor");
-            var c = new Config(); Eq(false, c.ViewHeightOn || c.WideFix || c.RevealMap, "memory features off by default");
+            var c = new Config(); Eq(false, c.ViewHeightOn || c.WideFix || c.RevealMap, "memory features off by default"); Eq(false, c.ViewWheel, "wheel off by default");
+            c.ViewWheel = true; Eq(true, c.Clone().ViewWheel, "wheel setting kept");
             c.ViewHeight = 9000; Eq(1, c.Validate(null).Count, "silly height rejected");
             using (var v = new GameView(new Config(), () => { throw new Exception("touched"); })) { v.Refresh(); Eq(false, v.NeedsAdmin, "off: game never looked at"); }
         }
@@ -542,6 +543,10 @@ namespace FarSeer
                     Native.SetCursorPos(before.X, before.Y); rt.Engine.SetConfig(cfg); Thread.Sleep(50); game.Take();
                     Key(0xA2, true); Wheel(120); log = game.Take(); eq(true, log.Contains("W120") && asked == 0, "e2e Ctrl+wheel untouched when off: " + log);
                     Config high = cfg.Clone(); high.ViewHeightOn = true; rt.Engine.SetConfig(high);
+                    Wheel(-120); Wheel(120); Wheel(-120); log = game.Take();
+                    eq("False 0", log.Contains("W") + " " + asked, "e2e Ctrl+wheel does nothing when switched off: " + log);
+                    Key(0xA2, false); Wheel(120); eq(true, game.Take().Contains("W120"), "e2e plain wheel still works when switched off"); Key(0xA2, true);
+                    high = high.Clone(); high.ViewWheel = true; rt.Engine.SetConfig(high);
                     Wheel(-120); Wheel(-240); Wheel(60); Wheel(60); log = game.Take();
                     eq(false, log.Contains("W"), "e2e Ctrl+wheel hidden from game: " + log); eq(-2, asked, "e2e notches");
                     rt.NudgeZoom(); Thread.Sleep(500); log = game.Take();

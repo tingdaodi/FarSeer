@@ -270,7 +270,8 @@ namespace FarSeer
                 {
                     if (Engine.Config.ViewHeightOn && (Engine.IsModDown(0xA2) || Engine.IsModDown(0xA3)))
                     {
-                        WheelHeight(m.mouseData >> 16);
+                        // 没开启滚轮调节时也要拦下：交给游戏的话，它自带的滚轮缩放仍会动镜头。
+                        if (Engine.Config.ViewWheel) WheelHeight(m.mouseData >> 16);
                         return new IntPtr(1);
                     }
                 }

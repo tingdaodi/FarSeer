@@ -39,6 +39,8 @@ namespace FarSeer
         // 需要修改游戏内存的功能，默认关闭。
         public bool ViewHeightOn { get; set; }
         public int ViewHeight { get; set; }
+        // 允许在游戏里用 Ctrl+滚轮调节视野高度。默认关闭，防止误触。
+        public bool ViewWheel { get; set; }
         public bool WideFix { get; set; }
         // 开新图时让游戏按“始终可见”开局（单人）。
         public bool RevealMap { get; set; }
