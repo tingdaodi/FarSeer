@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -423,46 +424,88 @@ namespace FarSeer
                 c.KeyboardOn = on;
                 if (!Apply(c)) return;
             }
-            UpdatePreview();
+            UpdatePreview(true);
         }
 
+        private Rectangle boundTo; // 键盘预览最近一次是按主窗口的哪个位置摆的；空表示还没摆好
+        private Point dragFrom;
+
         /// <summary>键盘预览只在键位页、主窗口看得见时显示，内容跟着窗口里的按键变，不用先保存。</summary>
-        private void UpdatePreview()
+        /// <param name="makeRoom">是用户要打开预览：两边放不下时可以挪动主窗口。</param>
+        private void UpdatePreview(bool makeRoom = false)
         {
             if (loading) return;
             preview.Selected = config.KeyboardOn;
             bool show = config.KeyboardOn && page == 0 && Visible && IsHandleCreated && WindowState == FormWindowState.Normal;
-            if (!show) { if (keyboard != null) keyboard.Hide(); return; }
+            if (!show) { boundTo = Rectangle.Empty; if (keyboard != null) keyboard.Hide(); return; }
             bool first = keyboard == null;
             if (first)
             {
                 keyboard = new KeyboardForm { Icon = Icon };
                 keyboard.Dismissed += () => SetPreview(false);
-                keyboard.ResizeEnd += delegate { RememberPreview(); };
+                keyboard.ResizeBegin += delegate { dragFrom = keyboard.Location; };
+                keyboard.ResizeEnd += delegate { if (keyboard.Location != dragFrom) DropPreview(); };
             }
             keyboard.Show(new KeyMap(FromUi()), selectedKey, config.ActiveProfile);
             if (keyboard.Visible) return;
             if (first) { keyboard.Location = new Point(-32000, -32000); keyboard.Show(this); } // 显示之后才知道缩放后的大小
+            if ((first || makeRoom) && config.KeyboardOffsetX == null) Left = MakeRoom(Bounds, keyboard.Width, Screen.FromControl(this).WorkingArea);
             PlacePreview();
             keyboard.Visible = true;
         }
 
         private void PlacePreview()
         {
-            if (config.KeyboardX != null && config.KeyboardY != null)
+            Point? want = null;
+            if (config.KeyboardOffsetX != null && config.KeyboardOffsetY != null) want = new Point(Left + config.KeyboardOffsetX.Value, Top + config.KeyboardOffsetY.Value);
+            keyboard.Location = PlaceBeside(Bounds, keyboard.Size, want, Screen.FromControl(this).WorkingArea, Screen.AllScreens.Select(s => s.WorkingArea));
+            boundTo = Bounds;
+        }
+
+        /// <summary>用户选的位置基本看得全就用它，否则（主窗口太靠边、拔掉了显示器）贴到主窗口旁边放得下的一侧。</summary>
+        internal static Point PlaceBeside(Rectangle main, Size size, Point? want, Rectangle area, IEnumerable<Rectangle> screens)
+        {
+            if (want != null)
             {
-                var saved = new Rectangle(config.KeyboardX.Value, config.KeyboardY.Value, keyboard.Width, keyboard.Height);
-                // 标题栏还在某个屏幕上才用，否则（例如拔掉了显示器）放回默认位置。
-                var title = new Rectangle(saved.X, saved.Y, saved.Width, Ui.S(24));
-                foreach (Screen s in Screen.AllScreens)
-                {
-                    Rectangle seen = Rectangle.Intersect(s.WorkingArea, title);
-                    if (seen.Width >= Ui.S(80) && seen.Height >= Ui.S(16)) { keyboard.Location = saved.Location; return; }
-                }
+                var r = new Rectangle(want.Value, size);
+                long seen = screens.Select(s => Rectangle.Intersect(s, r)).Sum(x => (long)x.Width * x.Height);
+                if (seen >= 0.9 * r.Width * r.Height) return want.Value;
             }
-            Rectangle area = Screen.FromControl(this).WorkingArea;
-            Left = MakeRoom(Bounds, keyboard.Width, area);
-            keyboard.Location = Beside(Bounds, keyboard.Size, area);
+            return Beside(main, size, area);
+        }
+
+        /// <summary>主窗口从 was 变到 now 时，预览跟到哪里：在右侧的跟着右边缘，其余跟着左边缘。</summary>
+        internal static Point Follow(Rectangle was, Rectangle now, Point at)
+        {
+            return new Point(at.X + (at.X >= was.Right ? now.Right - was.Right : now.Left - was.Left), at.Y + now.Top - was.Top);
+        }
+
+        /// <summary>预览拖到主窗口左右两侧附近时吸附上去，顶边或底边接近时也对齐。</summary>
+        internal static Point Snap(Rectangle main, Rectangle r)
+        {
+            int gap = Ui.S(8), near = Ui.S(24);
+            if (r.Bottom <= main.Top || r.Top >= main.Bottom) return r.Location;
+            int x = Math.Abs(r.Left - main.Right - gap) <= near ? main.Right + gap : Math.Abs(main.Left - gap - r.Right) <= near ? main.Left - gap - r.Width : r.X;
+            if (x == r.X && r.Left != main.Right + gap && r.Right != main.Left - gap) return r.Location;
+            int y = Math.Abs(r.Top - main.Top) <= near ? main.Top : Math.Abs(r.Bottom - main.Bottom) <= near ? main.Bottom - r.Height : r.Y;
+            return new Point(x, y);
+        }
+
+        private void FollowMain()
+        {
+            if (keyboard == null || !keyboard.Visible || boundTo.IsEmpty || WindowState != FormWindowState.Normal || Bounds == boundTo) return;
+            keyboard.Location = Follow(boundTo, Bounds, keyboard.Location);
+            boundTo = Bounds;
+        }
+
+        protected override void OnLocationChanged(EventArgs e) { base.OnLocationChanged(e); FollowMain(); }
+        protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); FollowMain(); }
+
+        /// <summary>主窗口拖完后重新摆一次：拖动中跟出屏幕的预览换到放得下的一侧，有地方了再回到原来的位置。</summary>
+        protected override void OnResizeEnd(EventArgs e)
+        {
+            base.OnResizeEnd(e);
+            if (keyboard != null && keyboard.Visible && !boundTo.IsEmpty) PlacePreview();
         }
 
         /// <summary>两边都放不下、但并排放得下时，主窗口要左移到哪里；其他情况不动。</summary>
@@ -482,11 +525,14 @@ namespace FarSeer
             return new Point(Math.Max(area.Left, area.Right - size.Width), Math.Max(area.Top, area.Bottom - size.Height));
         }
 
-        private void RememberPreview()
+        /// <summary>用户拖完预览：吸附，并记住它和主窗口的相对位置。</summary>
+        internal void DropPreview()
         {
-            if (config.KeyboardX == keyboard.Left && config.KeyboardY == keyboard.Top) return;
+            keyboard.Location = Snap(Bounds, keyboard.Bounds);
+            int x = keyboard.Left - Left, y = keyboard.Top - Top;
+            if (config.KeyboardOffsetX == x && config.KeyboardOffsetY == y) return;
             Config c = config.Clone();
-            c.KeyboardX = keyboard.Left; c.KeyboardY = keyboard.Top;
+            c.KeyboardOffsetX = x; c.KeyboardOffsetY = y;
             Apply(c);
         }
 

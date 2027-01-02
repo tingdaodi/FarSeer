@@ -58,8 +58,9 @@ namespace FarSeer
         public bool GameWindowed { get; set; }
         // 键盘预览是否打开，以及上次拖到的位置（空表示放在主窗口旁边）。
         public bool KeyboardOn { get; set; }
-        public int? KeyboardX { get; set; }
-        public int? KeyboardY { get; set; }
+        /// <summary>键盘预览左上角相对主窗口左上角的位置；null 表示自动贴在主窗口旁边。</summary>
+        public int? KeyboardOffsetX { get; set; }
+        public int? KeyboardOffsetY { get; set; }
         public string AllyBarKey { get; set; }
         public string EnemyBarKey { get; set; }
         public bool HoldAllyBar { get; set; }

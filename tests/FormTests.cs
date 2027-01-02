@@ -187,7 +187,16 @@ namespace FarSeer
                 eq("0,0,2,2", pageOf(Find<CheckBox>(form, "学习技能联动")) + "," + pageOf(box("直达本方案")) + "," + pageOf(bar) + "," + pageOf(Find<CheckBox>(form, "游戏自带的常显血条")), "profile settings with the keys, health bars together");
                 box("停止").Text = "S"; eq("0,False", v.Layer + "," + form.Dirty, "back to saved");
 
+                // 和主窗口绑定：一起移动；自己被拖动后记住相对位置
+                Point k0 = form.Keyboard.Location; form.Location = new Point(form.Left + 37, form.Top - 21);
+                eq(new Point(k0.X + 37, k0.Y - 21), form.Keyboard.Location, "preview moves with the window");
+                form.Keyboard.Location = new Point(form.Left + 50, form.Top + 400); form.DropPreview();
+                eq("50,400,False", Saved(path).KeyboardOffsetX + "," + Saved(path).KeyboardOffsetY + "," + form.Dirty, "place relative to the window is remembered");
+                form.Location = new Point(form.Left - 300, form.Top + 10);
+                eq(new Point(form.Left + 50, form.Top + 400), form.Keyboard.Location, "moves with the window after being dragged");
+
                 form.ShowPage(1); eq(false, form.Keyboard.Visible, "hidden on other pages");
+                form.Location = new Point(form.Left + 5, form.Top);
                 form.ShowPage(0); eq(true, form.Keyboard.Visible, "shown again on the keys page");
                 form.Keyboard.Close();
                 eq("False,False,False", form.Keyboard.Visible + "," + Saved(path).KeyboardOn + "," + form.Dirty, "closing is remembered");
@@ -199,6 +208,16 @@ namespace FarSeer
             eq(new Point(1300, 600), MainForm.Beside(new Rectangle(500, 50, 1000, 700), size, area), "preview in the corner when neither fits");
             eq("100,300", MainForm.MakeRoom(new Rectangle(100, 50, 900, 700), 700, area) + "," + MainForm.MakeRoom(new Rectangle(300, 50, 1400, 700), 700, area), "window stays when the preview fits or never can");
             eq(2000 - 700 - Ui.S(8) - 1100, MainForm.MakeRoom(new Rectangle(450, 50, 1100, 700), 700, area), "window makes room for the preview");
+            var win = new Rectangle(100, 50, 900, 700); var all = new[] { area };
+            eq(new Point(1200, 90), MainForm.PlaceBeside(win, size, new Point(1200, 90), area, all), "chosen place used while visible");
+            eq(MainForm.Beside(win, size, area), MainForm.PlaceBeside(win, size, new Point(1500, 90), area, all), "docked beside when the chosen place is off the screen");
+            eq(new Point(2100, 90), MainForm.PlaceBeside(win, size, new Point(2100, 90), area, new[] { area, new Rectangle(2000, 0, 2000, 1000) }), "chosen place may be on another screen");
+            eq(new Point(1060, 80), MainForm.Follow(win, new Rectangle(110, 60, 940, 700), new Point(1010, 70)), "right side follows the right edge");
+            eq(new Point(20, 80), MainForm.Follow(win, new Rectangle(110, 60, 940, 700), new Point(10, 70)), "other places follow the left edge");
+            int g = Ui.S(8);
+            eq(new Point(1000 + g, 50), MainForm.Snap(win, new Rectangle(1000 + g + 10, 60, 700, 400)), "snaps to the right side and top");
+            eq(new Point(100 - g - 700, 350), MainForm.Snap(win, new Rectangle(100 - g - 690, 340, 700, 400)), "snaps to the left side and bottom");
+            eq(new Point(1200, 60), MainForm.Snap(win, new Rectangle(1200, 60, 700, 400)), "stays where it is when far away");
             eq("0,1,2,3,-1,-1,-1", string.Join(",", new[] { "Q", "Alt+Q", "Ctrl+Q", "Shift+Q", "Ctrl+Alt+Q", "Num1", "" }.Select(k => KeyboardView.LayerOf(k))), "layers");
 
             // 图上标的冲突必须和保存时的检查一致。
