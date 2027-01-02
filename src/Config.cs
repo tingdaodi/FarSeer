@@ -44,6 +44,8 @@ namespace FarSeer
         public bool WideFix { get; set; }
         // 开新图时让游戏按“始终可见”开局（单人）。
         public bool RevealMap { get; set; }
+        // 修正游戏的字体缓存：扩大容量，新字盖住旧字时先清空格子，文字不再重叠或变成别的字。
+        public bool FixText { get; set; }
         // 窗口和托盘图标的名称，见 AppIcon.Names。
         public string Icon { get; set; }
         // 启动游戏用的程序路径；空表示未找到。
@@ -211,7 +213,7 @@ namespace FarSeer
         public static Config Load(string path, out string problem)
         {
             problem = null;
-            if (!File.Exists(path)) { var fresh = new Config { Version = 2 }; fresh.Normalize(); return fresh; }
+            if (!File.Exists(path)) { var fresh = new Config { Version = 3 }; fresh.Normalize(); return fresh; }
             try
             {
                 var c = new JavaScriptSerializer().Deserialize<Config>(File.ReadAllText(path, Encoding.UTF8));
@@ -221,6 +223,12 @@ namespace FarSeer
                     // 第一版的默认延迟太短，游戏来不及处理；用户自己改过的值不动。
                     if (c.ClickDelayMs == 15) c.ClickDelayMs = 30;
                     c.Version = 2;
+                }
+                if (c.Version < 3)
+                {
+                    // 旧设置里没有文字修复：已经同意修改游戏内存的，直接打开；其余保持关闭。
+                    c.FixText |= c.ViewHeightOn || c.WideFix || c.RevealMap;
+                    c.Version = 3;
                 }
                 var errors = c.Validate(null);
                 if (errors.Count > 0) throw new InvalidDataException(string.Join("；", errors));
@@ -232,7 +240,7 @@ namespace FarSeer
                 problem = "配置文件无效，已改用默认设置：" + ex.Message;
                 try { File.Copy(path, path + ".bad", true); problem += "\n原文件已备份为 " + path + ".bad"; }
                 catch (Exception e2) { problem += "\n备份原文件失败：" + e2.Message; }
-                var fresh = new Config { Version = 2 };
+                var fresh = new Config { Version = 3 };
                 fresh.Normalize();
                 return fresh;
             }

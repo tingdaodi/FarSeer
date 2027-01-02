@@ -68,6 +68,7 @@ namespace FarSeer
         private readonly CheckBox startPaused = Check("新开游戏时先暂停改键（推荐）");
         private readonly CheckBox sound = Check("切换时播放提示音");
         private readonly CheckBox revealMap = Check("开全图（单人，进新地图时自动生效）");
+        private readonly CheckBox fixText = Check("修复文字重叠和错字（推荐，4K 下更需要）");
         private readonly CheckBox viewOn = Check("视野高度（游戏默认 1650）");
         private readonly NumericUpDown viewHeight = new NumericUpDown { Minimum = ViewPatch.MinHeight, Maximum = ViewPatch.MaxHeight, Increment = 50, Width = 80 };
         private readonly CheckBox viewWheel = Check("游戏里用 Ctrl+滚轮调节");
@@ -93,7 +94,7 @@ namespace FarSeer
         public MainForm(Runtime runtime, GameView view, Config config, string configPath)
         {
             this.runtime = runtime; this.view = view; this.config = config; this.configPath = configPath;
-            Text = "FarSeer 先知 V3.10 - 魔兽争霸3 单机改键与画面助手";
+            Text = "FarSeer 先知 V3.12 - 魔兽争霸3 单机改键与画面助手";
             Font = new Font("Microsoft YaHei UI", 9F);
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -171,7 +172,8 @@ namespace FarSeer
             root.Controls.Add(Group("包裹栏", it), 1, 3);
 
             var opt = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-            opt.Controls.AddRange(new Control[] { nativeBars, holdAlly, holdEnemy, blockWin, lockMouse, learn, startPaused, sound, revealMap });
+            opt.Controls.AddRange(new Control[] { nativeBars, holdAlly, holdEnemy, blockWin, lockMouse, learn, startPaused, sound, revealMap, fixText });
+            tip.SetToolTip(fixText, "文字看多了以后，会叠在一起或变成别的字，这是游戏自身的错误：字库缓存太小。\n必须用“启动游戏”进入才完整生效（1.27a）；1.24e 目前只修复重叠。\n会修改运行中的游戏内存，其中扩大字库的部分到退出游戏为止，不随本工具关闭还原。");
             tip.SetToolTip(revealMap, "勾选并保存后，用“启动游戏”进入，每张新地图开局就是全图，不用输入秘籍。\n正在玩的这一局不会变，可以按全图秘籍热键；读取旧存档时以存档为准。\n只用于单人：联机时会和其他玩家不同步而掉线。");
             root.Controls.Add(Group("功能", opt), 0, 4);
 
@@ -202,7 +204,7 @@ namespace FarSeer
             defaults.Click += delegate
             {
                 var d = new Config { GridLeft = config.GridLeft, GridTop = config.GridTop, GridRight = config.GridRight, GridBottom = config.GridBottom,
-                    ViewHeightOn = viewOn.Checked, ViewHeight = (int)viewHeight.Value, ViewWheel = viewWheel.Checked, WideFix = wideFix.Checked, RevealMap = revealMap.Checked };
+                    ViewHeightOn = viewOn.Checked, ViewHeight = (int)viewHeight.Value, ViewWheel = viewWheel.Checked, WideFix = wideFix.Checked, RevealMap = revealMap.Checked, FixText = fixText.Checked };
                 LoadToUi(d);
             };
             var copy = MakeButton("复制诊断信息");
@@ -282,7 +284,7 @@ namespace FarSeer
             blockWin.Checked = c.BlockWin; lockMouse.Checked = c.LockMouse;
             learn.Checked = c.LearnRemap; startPaused.Checked = c.StartPaused; sound.Checked = c.Sound;
             delay.Value = c.ClickDelayMs;
-            viewOn.Checked = c.ViewHeightOn; viewHeight.Value = c.ViewHeight; viewWheel.Checked = c.ViewWheel; wideFix.Checked = c.WideFix; revealMap.Checked = c.RevealMap;
+            viewOn.Checked = c.ViewHeightOn; viewHeight.Value = c.ViewHeight; viewWheel.Checked = c.ViewWheel; wideFix.Checked = c.WideFix; revealMap.Checked = c.RevealMap; fixText.Checked = c.FixText;
         }
 
         private Config FromUi()
@@ -296,7 +298,7 @@ namespace FarSeer
             c.BlockWin = blockWin.Checked; c.LockMouse = lockMouse.Checked;
             c.LearnRemap = learn.Checked; c.StartPaused = startPaused.Checked; c.Sound = sound.Checked;
             c.ClickDelayMs = (int)delay.Value;
-            c.ViewHeightOn = viewOn.Checked; c.ViewHeight = (int)viewHeight.Value; c.ViewWheel = viewWheel.Checked; c.WideFix = wideFix.Checked; c.RevealMap = revealMap.Checked;
+            c.ViewHeightOn = viewOn.Checked; c.ViewHeight = (int)viewHeight.Value; c.ViewWheel = viewWheel.Checked; c.WideFix = wideFix.Checked; c.RevealMap = revealMap.Checked; c.FixText = fixText.Checked;
             c.StoreActive();
             return c;
         }
@@ -368,8 +370,9 @@ namespace FarSeer
         private void LaunchGame()
         {
             if (GameRunning()) { MessageBox.Show(this, "游戏已经在运行。", "启动游戏"); return; }
+            if (Dirty && !SaveFromUi(true)) return; // 勾了没保存就启动，会以为已经生效
             if (!System.IO.File.Exists(config.GamePath) && !ChooseGame()) return;
-            try { Launcher.Start(config.GamePath, config.GameWindowed); }
+            try { view.GameStarting(Launcher.Start(config.GamePath, config.GameWindowed)); }
             catch (System.ComponentModel.Win32Exception ex)
             {
                 if (ex.NativeErrorCode != 1223) // 1223：用户在系统提示中选择了“否”

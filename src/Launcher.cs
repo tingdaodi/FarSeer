@@ -74,23 +74,24 @@ namespace FarSeer
             return p != null && p.Id == pid && !p.HasExited ? p.Handle : IntPtr.Zero;
         }
 
-        /// <summary>启动游戏。失败抛 Win32Exception。</summary>
-        public static void Start(string exe, bool windowed)
+        /// <summary>启动游戏，返回它的进程号；由系统弹出提示启动时不知道，返回 0。失败抛 Win32Exception。</summary>
+        public static int Start(string exe, bool windowed)
         {
             string directory = Path.GetDirectoryName(exe), arguments = windowed ? "-window" : "";
-            if (Native.IsElevated(Process.GetCurrentProcess().Id)) { StartAsShellUser(exe, arguments, directory); return; }
+            if (Native.IsElevated(Process.GetCurrentProcess().Id)) return StartAsShellUser(exe, arguments, directory);
             var info = new ProcessStartInfo(exe, arguments) { WorkingDirectory = directory, UseShellExecute = false };
-            try { started = Process.Start(info); }
+            try { started = Process.Start(info); return started.Id; }
             catch (Win32Exception ex)
             {
                 if (ex.NativeErrorCode != 740) throw; // 740：这个程序被设成了必须以管理员运行，改由系统弹出提示
                 info.UseShellExecute = true;
                 using (Process.Start(info)) { }
+                return 0;
             }
         }
 
         // 借用桌面（资源管理器）的普通权限，避免游戏跟着本工具拿到管理员权限。
-        private static void StartAsShellUser(string exe, string arguments, string directory)
+        private static int StartAsShellUser(string exe, string arguments, string directory)
         {
             int pid;
             Native.GetWindowThreadProcessId(GetShellWindow(), out pid);
@@ -106,6 +107,7 @@ namespace FarSeer
                     throw new Win32Exception(Marshal.GetLastWin32Error());
                 Native.CloseHandle(info.thread);
                 Native.CloseHandle(info.process);
+                return info.pid;
             }
             finally
             {

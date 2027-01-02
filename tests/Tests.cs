@@ -219,7 +219,13 @@ namespace FarSeer
                 c = new Config { ClickDelayMs = 15 }; c.Save(p); r = Config.Load(p, out problem);
                 Eq(30, r.ClickDelayMs, "old default delay migrated"); r.ClickDelayMs = 15; r.Save(p);
                 Eq(15, Config.Load(p, out problem).ClickDelayMs, "chosen delay kept");
-                File.WriteAllText(p, "{ broken"); Config.Load(p, out problem);
+                foreach (bool on in new[] { true, false })
+            {
+                new Config { Version = 2, ViewHeightOn = on }.Save(p);
+                Eq(on + ",3", Config.Load(p, out problem).FixText + "," + Config.Load(p, out problem).Version, "text fix follows older memory settings");
+            }
+            new Config { Version = 3, ViewHeightOn = true }.Save(p); Eq(false, Config.Load(p, out problem).FixText, "text fix stays off when turned off");
+            File.WriteAllText(p, "{ broken"); Config.Load(p, out problem);
                 Eq(true, problem != null && File.Exists(p + ".bad"), "corrupt file backed up");
             }
             finally { Directory.Delete(dir, true); }
@@ -286,6 +292,8 @@ namespace FarSeer
             a.Put(0x1C82AA, "8B 46 30 8B 40 38 A8 08 77 5E A8 02 76 22"); b.Put(0x3B1552, "8B 46 30 8B 40 38 A8 08 77 5E A8 02 76 22");
             foreach (int f in new[] { 0x1E0B79, 0x1E0BAB }) a.Put(f, "FF 75 08 8B 49 34 E8");
             foreach (int f in new[] { 0x3BBD20, 0x3BBD50 }) b.Put(f, "8B 44 24 04 8B 0D");
+            a.Put(0xE09C9, "89 4D 0C 39 4D 10 76 76 8B 47 44 3B C8 73 1E 8B 4D F0 8D 04 8D 00 00 00 00 50 6A 00 56 E8 CF 0C 69 00 83 C4 0C 81 C6 00 04 00 00 EB 42 75 43 8B 55 E8 03 D0 3B CA 73 3A 2B D1 03 CA 89 4D 0C 33 C0 39 47 28 76 1D 90 8A 0C 18 84 C9 74 0F 0F BE C9 C1 E1 18 81 C9 FF FF FF 00 89 0C 86 40 3B 47 28 72 E4 03 5D E4 81 C6 00 04 00 00 4A 75 D0 8B 4D 0C 41 89 4D 0C 3B 4D 10 72 8D 8B 55 18");
+            b.Put(0x7C2544, "33 DB 85 C9 89 44 24 1C 76 76 8B FF 8B 47 44 3B D8 73 18 8B 4C 24 1C 51 6A 00 56 E8 FE F3 01 00 83 C4 0C 81 C6 00 04 00 00 EB 46 75 44 8B 54 24 20 03 C2 3B D8 73 3A 2B C3 8B D0 03 DA 33 C0 39 47 28 76 1E 8A 0C 28 84 C9 74 0F 0F BE C9 C1 E1 18 81 C9 FF FF FF 00 89 0C 86 83 C0 01 3B 47 28 72 E2 03 6C 24 24 81 C6 00 04 00 00 83 EA 01 75 CC 8B 4C 24 38 83 C3 01 3B D9 72 90 8B 54 24 34");
             byte[] a0 = (byte[])a.Data.Clone(), b0 = (byte[])b.Data.Clone();
 
             new ViewPatch(a, at).Apply(1650, 1); Eq(0, a.Writes, "defaults write nothing");
@@ -314,7 +322,35 @@ namespace FarSeer
                 patch.Apply(1650, 1); Eq(true, x.m.Data.SequenceEqual(x.o), "reveal restored byte for byte");
             }
 
+            foreach (var x in new[] { new { m = a, o = a0, rva = 0xE09C9, code = "57-56-8B-FE-83-7D-F4-00-74-03-83-EF-04-8B-55-10-85-D2-74-12-8B-4D-F0-33-C0-57-F3-AB-5F-81-C7-00-04-00-00-4A-EB-EA-5E-5F-8B-47-44-8B-55-10-2B-D0-76-39-3B-55-E8-76-03-8B-55-E8-C1-E0-0A-03-F0-85-D2-74-28-33-C0-3B-47-28-73-15-0F-B6-0C-18-C1-E1-18-74-09-81-C9-FF-FF-FF-00-89-0C-86-40-EB-E6-03-5D-E4-81-C6-00-04-00-00-4A-EB-D4-8B-55-18-90-90-90-90-90-90-90-90-90-90-90-90-90-90-90-90" }, new { m = b, o = b0, rva = 0x7C2544, code = "57-8B-FE-83-7C-24-4C-00-74-03-83-EF-04-8B-54-24-3C-85-D2-74-13-8B-4C-24-2C-33-C0-57-F3-AB-5F-81-C7-00-04-00-00-4A-EB-E9-5F-8B-47-44-8B-54-24-38-2B-D0-76-3C-3B-54-24-20-76-04-8B-54-24-20-C1-E0-0A-03-F0-85-D2-74-29-33-C0-3B-47-28-73-15-0F-B6-0C-28-C1-E1-18-74-09-81-C9-FF-FF-FF-00-89-0C-86-40-EB-E6-03-6C-24-24-81-C6-00-04-00-00-4A-EB-D3-8B-54-24-34-8B-4C-24-38-90-90-90-90-90-90-90-90" } })
+            {
+                int n = (x.code.Length + 1) / 3;
+                var patch = new ViewPatch(x.m, at); patch.Apply(1650, 1, false, true);
+                Eq(x.code, Bytes(x.m, x.rva, n), "text fix code " + patch.VersionName);
+                Eq("False,True,True,False", patch.InCode(at + (uint)x.rva - 1) + "," + patch.InCode(at + (uint)x.rva) + "," + patch.InCode(at + (uint)(x.rva + n - 1)) + "," + patch.InCode(at + (uint)(x.rva + n)), "text code range");
+                patch.Apply(1650, 1); Eq(true, x.m.Data.SequenceEqual(x.o), "text fix restored byte for byte");
+            }
+
+            // 扩大字库缓存：两处引用常数的指令里是地址，要随 Game.dll 的加载位置变化
+            var big = Image(at, 0x56BD0E1C, 0xCD8000, new[] { 0x9714D0, 0x3434D5, 0x344BD9 }, 0xD3267, "C7 46 0C 00 00 00 00 F3 0F 59 4D 0C C7 46 1C 00 00 00 00 C7 46 2C 00 00 80 3F C7 46 3C 00 00 00 00", 0xD32D4);
+            foreach (int r in new[] { 0x1C82AA, 0x1E0B79, 0x1E0BAB, 0xE09C9 }) Array.Copy(a0, r, big.Data, r, 126);
+            big.Put(0xD8349, "BA 00 01 00 00"); big.Put(0xD902F, "B8 FF 00 00 00"); big.Put(0xD90DC, "F3 0F 10 0D 14 BE 95 10"); big.Put(0xD913A, "F3 0F 58 1D A4 65 B6 10 F3 0F 5C 15 A4 65 B6 10");
+            big.Put(0xDA7C8, "B8 00 01 00 00"); big.Put(0xDA7E6, "C7 44 01 F0 00 01 00 00"); big.Put(0xDDA6A, "C1 E0 08 2D 00 01 00 00"); big.Put(0xDDB70, "8B 84 88 FC 03 00 00"); big.Put(0xDDBB2, "8B 84 88 04 04 00 00");
+            big.Put(0xDDBF2, "8B BC 88 FC 07 00 00"); big.Put(0xDDC2C, "8B B4 88 00 08 00 00"); big.Put(0xDDC67, "8B 84 88 04 08 00 00"); big.Put(0xDDCB2, "8B 8C 91 00 04 00 00"); big.Put(0xDDCFB, "81 45 F8 00 01 00 00");
+            big.Put(0xDDD17, "C1 E1 08"); big.Put(0xDDD58, "81 C3 00 04 00 00"); big.Put(0xE0910, "C7 00 00 04 00 00"); big.Put(0xE0965, "C1 E0 08"); big.Put(0xE11DC, "68 00 01 00 00 68 00 01 00 00");
+            byte[] big0 = (byte[])big.Data.Clone(); var bp = new ViewPatch(big, at);
+            BitConverter.GetBytes(0x1234560).CopyTo(big.Data, 0xB6655C); Eq("False,False", bp.Enlarge() + "," + bp.Enlarged, "too late once a font exists"); Eq(0, big.Writes, "too late writes nothing");
+            BitConverter.GetBytes(unchecked((int)0x9049AAA7)).CopyTo(big.Data, 0xB6655C);
+            big.Data[0xE11DD] ^= 1; Eq("rejected", Rejected(() => bp.Enlarge()), "odd font code rejected"); Eq(0, big.Writes, "odd font code: nothing written"); big.Data[0xE11DD] ^= 1;
+            Eq("True,True", bp.Enlarge() + "," + bp.Enlarged, "font cache enlarged"); w = big.Writes; Eq(true, bp.Enlarge(), "enlarge twice"); Eq(w, big.Writes, "second time writes nothing");
+            Eq("F3-0F-10-0D-A4-65-B6-10", Bytes(big, 0xD90DC, 8), "address follows module"); Eq("F3-0F-58-1D-D4-D4-95-10-F3-0F-5C-15-D4-D4-95-10", Bytes(big, 0xD913A, 16), "both addresses follow module");
+            Eq("True,True,False", bp.InCode(at + 0xD8349) + "," + bp.InCode(at + 0xE11E5) + "," + bp.InCode(at + 0xE11E6), "font code range");
+            byte[] big1 = (byte[])big.Data.Clone(); bp.Apply(2000, 1.5f, true, true); bp.Apply(1650, 1); Eq(true, big.Data.SequenceEqual(big1), "restore keeps the enlarged cache consistent");
+            big.Data[0xDDD19] = 8; Eq("rejected", Rejected(() => bp.Apply(2000, 1)), "half enlarged rejected");
+            Eq("False,False", new ViewPatch(b, at).CanEnlarge + "," + new ViewPatch(b, at).Enlarge(), "1.24e not supported yet");
+
             w = a.Writes;
+            a.Data[0xE09D0] ^= 1; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(1650, 1, false, true)), "odd text code rejected"); a.Data[0xE09D0] ^= 1;
             a.Data[0x1C82AD] ^= 1; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(1650, 1, true)), "odd visibility code rejected"); a.Data[0x1C82AD] ^= 1;
             a.Data[0x1E0BAB] ^= 1; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(1650, 1, true)), "odd fog code rejected"); a.Data[0x1E0BAB] ^= 1;
             a.Data[0xD3270] ^= 1; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(2000, 1.5f)), "changed code rejected"); a.Data[0xD3270] ^= 1;
@@ -326,7 +362,7 @@ namespace FarSeer
 
             Eq(1f, ViewPatch.WideFactor(1024, 768), "4:3 factor"); Eq(1f, ViewPatch.WideFactor(1280, 1024), "narrow factor");
             Eq(1.3333f, (float)Math.Round(ViewPatch.WideFactor(3840, 2160), 4), "16:9 factor");
-            var c = new Config(); Eq(false, c.ViewHeightOn || c.WideFix || c.RevealMap, "memory features off by default"); Eq(false, c.ViewWheel, "wheel off by default");
+            var c = new Config(); Eq(false, c.ViewHeightOn || c.WideFix || c.RevealMap || c.FixText, "memory features off by default"); Eq(false, c.ViewWheel, "wheel off by default");
             c.ViewWheel = true; Eq(true, c.Clone().ViewWheel, "wheel setting kept");
             c.ViewHeight = 9000; Eq(1, c.Validate(null).Count, "silly height rejected");
             using (var v = new GameView(new Config(), () => { throw new Exception("touched"); })) { v.Refresh(); Eq(false, v.NeedsAdmin, "off: game never looked at"); }

@@ -37,15 +37,27 @@ namespace FarSeer
             public uint[] Heights;        // 默认镜头距离 1650.0 所在位置
             public uint Code, Constant;   // 投影矩阵函数里的一段；函数后面未使用的对齐空位
             public Swap[] Reveal;         // 开全图要替换的几处
+            public Swap Text;             // 把字画进缓存贴图的一段
+            public Swap[] Large;          // 把缓存贴图从 256 扩大到 512 要替换的几处；null 表示还不支持
+            public uint Fonts;            // 游戏的字体列表：大于 0 表示已经创建过字体
             public byte[] Original;       // Code 处的原始指令
             public byte[] Before, After;  // 新指令 = Before + 常数地址 + After，与原指令等长
         }
 
-        /// <summary>一处等长替换：Off 是原始指令，On 是开全图时的指令。</summary>
+        /// <summary>一处等长替换：Off 是原始指令，On 是打开后的指令。</summary>
         private sealed class Swap
         {
             public readonly uint At; public readonly byte[] Off, On;
-            public Swap(uint at, string off, string on) { At = at; Off = Hex(off); On = Hex(on); }
+            private readonly int[] addresses; // 指令里这些位置是地址，写的是相对 Game.dll 的偏移
+            public Swap(uint at, string off, string on, params int[] addresses) : this(at, Hex(off), Hex(on), addresses) { }
+            private Swap(uint at, byte[] off, byte[] on, int[] addresses) { At = at; Off = off; On = on; this.addresses = addresses; }
+            public Swap LoadedAt(uint module) { return new Swap(At, Loaded(Off, module), Loaded(On, module), addresses); }
+            private byte[] Loaded(byte[] code, uint module)
+            {
+                var b = (byte[])code.Clone();
+                foreach (int i in addresses) BitConverter.GetBytes(BitConverter.ToUInt32(b, i) + module).CopyTo(b, i);
+                return b;
+            }
         }
 
         // 游戏建图选项里的可见度：1 隐藏地形，2 已探索，4 始终可见，8 默认。
@@ -57,6 +69,51 @@ namespace FarSeer
         private const string Ask127 = "FF7508 8B4934 E8", Zero127 = "6A0090 8B4934 E8";
         private const string Ask124 = "8B442404 8B0D", Zero124 = "33C06690 8B0D";
 
+        // 游戏把字画进缓存贴图里反复使用。贴图存满后，新字画到旧字的格子里时，它只写有笔画的像素，
+        // 不清掉旧字，于是两个字叠在一起。换成等长的写法：先把整格清空，再画字。
+        private const string Draw127 = "894D0C394D1076768B47443BC8731E8B4DF08D048D00000000506A0056E8CF0C690083C40C81C6000400"
+            + "00EB4275438B55E803D03BCA733A2BD103CA894D0C33C0394728761D908A0C1884C9740F0FBEC9C1E118"
+            + "81C9FFFFFF00890C86403B472872E4035DE481C6000400004A75D08B4D0C41894D0C3B4D10728D8B5518";
+        private const string Clean127 = "57568BFE837DF400740383EF048B551085D274128B4DF033C057F3AB5F81C7000400004AEBEA5E5F8B47"
+            + "448B55102BD076393B55E876038B55E8C1E00A03F085D2742833C03B472873150FB60C18C1E118740981"
+            + "C9FFFFFF00890C8640EBE6035DE481C6000400004AEBD48B551890909090909090909090909090909090";
+        private const string Draw124 = "33DB85C98944241C76768BFF8B47443BD873188B4C241C516A0056E8FEF3010083C40C81C600040000EB"
+            + "4675448B54242003C23BD8733A2BC38BD003DA33C0394728761E8A0C2884C9740F0FBEC9C1E11881C9FF"
+            + "FFFF00890C8683C0013B472872E2036C242481C60004000083EA0175CC8B4C243883C3013BD972908B54"
+            + "2434";
+        private const string Clean124 = "578BFE837C244C00740383EF048B54243C85D274138B4C242C33C057F3AB5F81C7000400004AEBE95F8B"
+            + "47448B5424382BD0763C3B54242076048B542420C1E00A03F085D2742933C03B472873150FB60C28C1E1"
+            + "18740981C9FFFFFF00890C8640EBE6036C242481C6000400004AEBD38B5424348B4C2438909090909090"
+            + "9090";
+
+        // 4K 下每种字号的缓存只放得下约 490 个汉字，而大型 RPG 地图要用近 2000 个。旧字的格子让给新字后，
+        // 有些文字不会重新排版，就显示成别的字。这里把贴图边长从 256 改成 512，容量变成 4 倍。
+        private static readonly Swap[] Large127 =
+        {
+            new Swap(0xD8349, "BA00010000", "BA00020000"),                       // 创建贴图的边长
+            new Swap(0xD902F, "B8FF000000", "B8FF010000"),                       // 一行最右边的像素
+            new Swap(0xD90DC, "F30F100D14BE9500", "F30F100DA465B600", 4),        // 像素换算成贴图坐标：1/256 → 1/512
+            new Swap(0xD913A, "F30F581DA465B600 F30F5C15A465B600", "F30F581DD4D49500 F30F5C15D4D49500", 4, 12), // 半个像素：1/512 → 1/1024
+            new Swap(0xDA7C8, "B800010000", "B800020000"),                       // 贴图高度，用来算行数
+            new Swap(0xDA7E6, "C74401F000010000", "C74401F000020000"),           // 每行可用宽度
+            // 描边：按行列找像素，行宽加倍
+            new Swap(0xDDA6A, "C1E008 2D00010000", "C1E009 2D00020000"),
+            new Swap(0xDDB70, "8B8488FC030000", "8B8488FC070000"),
+            new Swap(0xDDBB2, "8B848804040000", "8B848804080000"),
+            new Swap(0xDDBF2, "8BBC88FC070000", "8BBC88FC0F0000"),
+            new Swap(0xDDC2C, "8BB48800080000", "8BB48800100000"),
+            new Swap(0xDDC67, "8B848804080000", "8B848804100000"),
+            new Swap(0xDDCB2, "8B8C9100040000", "8B8C9100080000"),
+            new Swap(0xDDCFB, "8145F800010000", "8145F800020000"),
+            new Swap(0xDDD17, "C1E108", "C1E109"),
+            new Swap(0xDDD58, "81C300040000", "81C300080000"),
+            // 画字：每行字节数和行宽
+            new Swap(0xE0910, "C70000040000", "C70000080000"),
+            new Swap(0xE0965, "C1E008", "C1E009"),
+            new Swap(0xE09C9, Draw127, Clean127.Replace("81C700040000", "81C700080000").Replace("81C600040000", "81C600080000").Replace("C1E00A", "C1E00B")),
+            new Swap(0xE11DC, "6800010000 6800010000", "6800020000 6800020000")  // 上传贴图的范围
+        };
+
         private static readonly Version[] Versions =
         {
             new Version
@@ -66,6 +123,8 @@ namespace FarSeer
                 Heights = new uint[] { 0x9714D0, 0x3434D5, 0x344BD9 },
                 Code = 0xD3267, Constant = 0xD32D4,
                 Reveal = new[] { new Swap(0x1C82AA, AskVisibility, AlwaysVisible), new Swap(0x1E0B79, Ask127, Zero127), new Swap(0x1E0BAB, Ask127, Zero127) },
+                Text = new Swap(0xE09C9, Draw127, Clean127),
+                Large = Large127, Fonts = 0xB6655C,
                 Original = Hex("C7460C00000000 F30F594D0C C7461C00000000 C7462C0000803F C7463C00000000"),
                 // 清零改用较短写法，省出的空间放一条乘法：横向比例 × 常数
                 Before = Hex("33C0 89460C F30F594D0C F30F590D"),
@@ -77,6 +136,7 @@ namespace FarSeer
                 Heights = new uint[] { 0x9485BC },
                 Code = 0x7B6EFE, Constant = 0x7B6F68,
                 Reveal = new[] { new Swap(0x3B1552, AskVisibility, AlwaysVisible), new Swap(0x3BBD20, Ask124, Zero124), new Swap(0x3BBD50, Ask124, Zero124) },
+                Text = new Swap(0x7C2544, Draw124, Clean124),
                 Original = Hex("D84C2410 D95C2410 D9442410"),
                 // 原来的“存回再读出”只是取整到单精度，换成乘常数
                 Before = Hex("D84C2410 D80D"),
@@ -90,6 +150,7 @@ namespace FarSeer
         private readonly uint module;
         private readonly Version version;
         private readonly byte[] patched;
+        private readonly Swap[] large;
 
         public string VersionName { get { return version.Name; } }
         /// <summary>address 是否在会被替换的指令范围内；写入时不能有线程正执行到这里。</summary>
@@ -98,7 +159,34 @@ namespace FarSeer
             uint at = address - module; // 小于 module 时会绕回成很大的数，不影响判断
             if (at >= version.Code && at < version.Code + version.Original.Length) return true;
             foreach (Swap s in version.Reveal) if (at >= s.At && at < s.At + s.Off.Length) return true;
-            return false;
+            if (large != null) foreach (Swap s in large) if (at >= s.At && at < s.At + s.Off.Length) return true;
+            return at >= version.Text.At && at < version.Text.At + version.Text.Off.Length;
+        }
+
+        /// <summary>这个版本是否支持扩大字库缓存。</summary>
+        public bool CanEnlarge { get { return large != null; } }
+
+        /// <summary>字库缓存已经扩大。扩大后不能改回去，否则和已经建好的贴图对不上；游戏退出后自然消失。</summary>
+        public bool Enlarged { get { return large != null && Same(memory.Read(module + large[0].At, large[0].On.Length), large[0].On); } }
+
+        /// <summary>
+        /// 扩大字库缓存。只有游戏还没创建任何字体时才能做，来不及就返回 false，一个字节都不写。
+        /// 中途出错会全部改回去。
+        /// </summary>
+        public bool Enlarge()
+        {
+            if (large == null) return false;
+            if (Enlarged) return true;
+            if (BitConverter.ToInt32(memory.Read(module + version.Fonts, 4), 0) > 0) return false;
+            foreach (Swap s in large)
+                if (!Same(memory.Read(module + s.At, s.Off.Length), s.Off)) throw Unknown("字库代码", s.At);
+            try { foreach (Swap s in large) Put(s.At, s.On); }
+            catch
+            {
+                foreach (Swap s in large) Put(s.At, s.Off);
+                throw;
+            }
+            return true;
         }
 
         public ViewPatch(IMemory memory, uint module)
@@ -116,6 +204,7 @@ namespace FarSeer
             version.Before.CopyTo(patched, 0);
             address.CopyTo(patched, version.Before.Length);
             version.After.CopyTo(patched, version.Before.Length + 4);
+            if (version.Large != null) large = Array.ConvertAll(version.Large, s => s.LoadedAt(module));
         }
 
         /// <summary>横向修正系数：画面宽高比相对 4:3 的倍数。</summary>
@@ -126,10 +215,10 @@ namespace FarSeer
         }
 
         /// <summary>
-        /// 写入镜头高度、横向系数（1 表示不修正）和是否开全图。默认值即还原成原始字节。
+        /// 写入镜头高度、横向系数（1 表示不修正）、是否开全图、是否修复文字重叠。默认值即还原成原始字节。
         /// 先核对全部位置，任何一处不认识就抛异常，一个字节都不写。
         /// </summary>
-        public void Apply(float height, float wide, bool reveal = false)
+        public void Apply(float height, float wide, bool reveal = false, bool text = false)
         {
             if (!(height >= MinHeight && height <= MaxHeight)) throw new ArgumentOutOfRangeException("height");
             if (!(wide >= 1 && wide <= 4)) throw new ArgumentOutOfRangeException("wide");
@@ -147,14 +236,14 @@ namespace FarSeer
             // 空位里只应是 CC；若是我们的常数（上次写到一半）也可以接着用。
             if (!Same(constant, Padding) && !(old >= 1 && old <= 4)) throw Unknown("投影常数", version.Constant);
 
-            foreach (Swap s in version.Reveal)
-            {
-                byte[] now = memory.Read(module + s.At, s.Off.Length);
-                if (!Same(now, s.Off) && !Same(now, s.On)) throw Unknown("迷雾代码", s.At);
-            }
+            foreach (Swap s in version.Reveal) Check(s, "迷雾代码");
+            bool enlarged = Enlarged; // 扩大时已经换成了 512 版的画字代码，不再动它
+            if (enlarged) { foreach (Swap s in large) if (!Same(memory.Read(module + s.At, s.On.Length), s.On)) throw Unknown("字库代码", s.At); }
+            else Check(version.Text, "文字代码");
 
             foreach (uint at in version.Heights) Put(at, BitConverter.GetBytes(height));
             foreach (Swap s in version.Reveal) Put(s.At, reveal ? s.On : s.Off);
+            if (!enlarged) Put(version.Text.At, text ? version.Text.On : version.Text.Off);
             if (wide > 1)
             {
                 Put(version.Constant, BitConverter.GetBytes(wide)); // 先有常数，再启用指令
@@ -165,6 +254,12 @@ namespace FarSeer
                 Put(version.Code, version.Original);
                 Put(version.Constant, Padding);
             }
+        }
+
+        private void Check(Swap s, string what)
+        {
+            byte[] now = memory.Read(module + s.At, s.Off.Length);
+            if (!Same(now, s.Off) && !Same(now, s.On)) throw Unknown(what, s.At);
         }
 
         private void Put(uint at, byte[] data)
@@ -285,6 +380,11 @@ namespace FarSeer
                         BitConverter.GetBytes(0x10001).CopyTo(c, 0); // 只取控制寄存器
                         if (!(IntPtr.Size == 8 ? Wow64GetThreadContext(h, c) : GetThreadContext(h, c))) return false;
                         if (inCode(BitConverter.ToUInt32(c, 184))) return false; // 正在执行的位置
+                        // 也可能正在被这段代码调用的清零函数里，马上要返回来：看栈顶附近的返回地址。
+                        var stack = new byte[64];
+                        IntPtr done;
+                        if (ReadProcessMemory(handle, new IntPtr((long)BitConverter.ToUInt32(c, 196)), stack, new IntPtr(stack.Length), out done))
+                            for (int i = 0; i < stack.Length; i += 4) if (inCode(BitConverter.ToUInt32(stack, i))) return false;
                     }
                     finally { CloseHandle(h); }
                 }
@@ -320,8 +420,8 @@ namespace FarSeer
     }
 
     /// <summary>
-    /// 按设置把视野高度、宽屏修正和开全图写进正在运行的游戏。
-    /// 都关闭且没改过时，不会打开游戏进程。关闭工具时还原。
+    /// 按设置把视野高度、宽屏修正、开全图和文字修复写进正在运行的游戏。
+    /// 都关闭且没改过时，不会打开游戏进程。关闭工具时还原（扩大的字库缓存除外，见 Enlarged）。
     /// </summary>
     public sealed class GameView : IDisposable
     {
@@ -329,7 +429,8 @@ namespace FarSeer
         private readonly object gate = new object();
         private Timer timer;
         private Config config;
-        private bool disposed, debugEnabled;
+        private bool disposed;
+        private volatile bool debugEnabled;
 
         private int pid;                    // 最近处理过的游戏进程
         private bool touched;               // 该进程当前带有我们的修改
@@ -376,7 +477,7 @@ namespace FarSeer
 
         private void Update()
         {
-            bool wanted = config.ViewHeightOn || config.WideFix || config.RevealMap;
+            bool wanted = config.ViewHeightOn || config.WideFix || config.RevealMap || config.FixText;
             needsAdmin &= wanted;
             if (!wanted && !touched) { status = "未启用，不会读写游戏内存"; return; }
 
@@ -390,37 +491,79 @@ namespace FarSeer
             if (Native.IsIconic(window) || !Native.GetClientRect(window, out r) || r.Right <= 0 || r.Bottom <= 0) return;
             float height = config.ViewHeightOn ? config.ViewHeight : ViewPatch.DefaultHeight;
             float wide = config.WideFix ? ViewPatch.WideFactor(r.Right, r.Bottom) : 1f;
-            bool reveal = config.RevealMap;
-            string job = height + "/" + wide + "/" + reveal;
+            bool reveal = config.RevealMap, text = config.FixText;
+            string job = height + "/" + wide + "/" + reveal + "/" + text;
             if (job == done) return;
-            if (Write(height, wide, reveal)) done = job;
+            if (Write(height, wide, reveal, text)) done = job;
+        }
+
+        /// <summary>
+        /// 刚用“启动游戏”打开游戏时调用：等 Game.dll 一加载就扩大字库缓存，要赶在游戏创建字体之前。
+        /// </summary>
+        public void GameStarting(int game)
+        {
+            lock (gate) if (disposed || !config.FixText || game == 0) return;
+            new Thread(delegate() { EnlargeEarly(game); }) { IsBackground = true, Priority = ThreadPriority.AboveNormal }.Start();
+        }
+
+        private void EnlargeEarly(int game)
+        {
+            EnterDebug();
+            for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < 60; Thread.Sleep(3))
+            {
+                try
+                {
+                    lock (gate)
+                    {
+                        if (disposed) return;
+                        using (var p = new GameProcess(game, Launcher.HandleOf(game)))
+                        {
+                            uint module = p.FindGameDll();
+                            if (module == 0) continue;
+                            var patch = new ViewPatch(p, module);
+                            if (!patch.CanEnlarge) return;
+                            if (!p.SuspendOutside(patch.InCode)) continue;
+                            patch.Enlarge(); // 来不及也不再试，状态里会写明
+                            return;
+                        }
+                    }
+                }
+                catch (UnsupportedGameException) { if (clock.Elapsed.TotalSeconds > 5) return; } // 可能还没加载完，过几毫秒再看
+                catch (Win32Exception ex) { if (ex.NativeErrorCode == 5) return; }               // 没有权限，不用再试
+                catch (IOException) { }
+                catch (ArgumentException) { return; }         // 游戏已退出
+                catch (InvalidOperationException) { return; }
+            }
+        }
+
+        private void EnterDebug()
+        {
+            if (debugEnabled) return; // 管理员才有这个权限；没有也先试试能否直接打开
+            try { Process.EnterDebugMode(); debugEnabled = true; }
+            catch (Win32Exception) { }
         }
 
         /// <summary>返回 false 表示稍后再试。</summary>
-        private bool Write(float height, float wide, bool reveal)
+        private bool Write(float height, float wide, bool reveal, bool text)
         {
             needsAdmin = written = false;
             try
             {
-                if (!debugEnabled) // 管理员才有这个权限；没有也先试试能否直接打开
-                {
-                    try { Process.EnterDebugMode(); debugEnabled = true; }
-                    catch (Win32Exception) { }
-                }
+                EnterDebug();
                 using (var game = new GameProcess(pid, Launcher.HandleOf(pid)))
                 {
                     uint module = game.FindGameDll();
                     if (module == 0) { status = "等待游戏加载"; return false; }
                     var patch = new ViewPatch(game, module);
                     if (!game.SuspendOutside(patch.InCode)) { status = "游戏忙，稍后自动重试"; return false; }
-                    bool changing = height != ViewPatch.DefaultHeight || wide > 1 || reveal;
+                    bool changing = height != ViewPatch.DefaultHeight || wide > 1 || reveal || text;
                     touched |= changing;
-                    patch.Apply(height, wide, reveal);
+                    patch.Apply(height, wide, reveal, text);
                     touched = changing;
                     written = true;
                     if (height != applied) { applied = height; heightChanged = 1; }
                     status = !changing ? "已还原（" + patch.VersionName + "）"
-                        : "已生效（" + patch.VersionName + "）：高度 " + height + (wide > 1 ? "，宽屏修正 ×" + wide.ToString("0.00") : "") + (reveal ? "，新图开全图" : "");
+                        : "已生效（" + patch.VersionName + "）：高度 " + height + (wide > 1 ? "，宽屏修正 ×" + wide.ToString("0.00") : "") + (reveal ? "，新图开全图" : "") + (!text ? "" : patch.Enlarged ? "，文字修复，字库已扩大" : patch.CanEnlarge ? "，文字修复（字库没扩大，请用“启动游戏”重开游戏）" : "，文字修复");
                 }
             }
             catch (UnsupportedGameException ex) { status = ex.Message; }
@@ -445,7 +588,7 @@ namespace FarSeer
                 if (!touched) return;
                 int current;
                 Native.GetWindowThreadProcessId(gameWindow(), out current);
-                if (current == pid) Write(ViewPatch.DefaultHeight, 1f, false); // 游戏还在才需要还原
+                if (current == pid) Write(ViewPatch.DefaultHeight, 1f, false, false); // 游戏还在才需要还原
             }
         }
     }
