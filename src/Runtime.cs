@@ -15,6 +15,7 @@ namespace FarSeer
         // 标记自己发出的输入，避免再次被自己处理。
         private static readonly IntPtr Tag = new IntPtr(0x57334B48);
         private const int SettleMs = 35; // 两格滚轮之间的间隔
+        private const int StaleMs = 80; // 放回指针后，继续留意迟到的手部移动的时间
         private const int VkMask = 0xE8; // 未分配的键，防止单独的 Alt 激活窗口菜单
         private const int VkAllyBar = 0xDB, VkEnemyBar = 0xDD;
         private static readonly int[] ModVks = { 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5 };
@@ -43,6 +44,8 @@ namespace FarSeer
         private IntPtr lastForeground, gameWindow, lastGame;
         private volatile bool active, suppressMove, gameElevated;
         private bool lastMinimized;
+        private Native.POINT clickedAt, cameFrom; // 最近一次点击的格子和指针原位置，在 staleUntil 之前写好
+        private long staleUntil;
         internal Func<IntPtr> Foreground = Native.GetForegroundWindow; // 测试时替换
         private bool allyHeld, enemyHeld, clipped;
         private bool rehook, pausedWarned, toggleWasDown;
@@ -278,15 +281,20 @@ namespace FarSeer
         private IntPtr MouseEvent(int code, IntPtr wParam, IntPtr lParam)
         {
             int msg = wParam.ToInt32();
-            if (code >= 0 && active && (msg != Native.WM_MOUSEMOVE || suppressMove))
+            bool move = msg == Native.WM_MOUSEMOVE;
+            bool block = suppressMove; // 必须先读它，再读 staleUntil：发送线程是反过来写的，这样中间没有空当
+            bool settling = move && !block && clock.ElapsedMilliseconds < Interlocked.Read(ref staleUntil);
+            if (code >= 0 && active && (!move || block || settling))
             {
                 var m = (Native.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(Native.MSLLHOOKSTRUCT));
                 bool injected = (m.flags & 1) != 0;
-                if (msg == Native.WM_MOUSEMOVE)
+                if (move)
                 {
                     // 点击技能格的几十毫秒内忽略手的移动，防止点偏。
+                    // 刚放回时只丢弃迟到的移动：它是指针还在格子上时产生的，放行会把指针又带回格子旁边。
                     // 系统自己产生的定位事件（SetCursorPos）没有附加标记，必须放行。
-                    if (!injected || (m.dwExtraInfo != IntPtr.Zero && m.dwExtraInfo != Tag)) return new IntPtr(1);
+                    bool hand = !injected || (m.dwExtraInfo != IntPtr.Zero && m.dwExtraInfo != Tag);
+                    if (hand && (block || IsStale(m.pt, clickedAt, cameFrom))) return new IntPtr(1);
                 }
                 else if (m.dwExtraInfo == Tag) { } // 自己发的，放行
                 else if (msg == Native.WM_MOUSEWHEEL)
@@ -539,16 +547,37 @@ namespace FarSeer
         private bool ClickAt(int cell)
         {
             Native.POINT target, old;
+            string error;
             suppressMove = true;
             try
             {
                 Thread.Sleep(2); // 让开始屏蔽之前已在途中的手部移动先生效，再记下原位置
                 if (!StillInGame() || !CellPoint(cell, out target) || !Native.GetCursorPos(out old)) return false;
-                string error = GameClick.At(gameWindow, target, old, Place, IsAt);
+                error = GameClick.At(gameWindow, target, old, Place, IsAt);
                 Note((error == null ? "点击第 " + cell + " 格" : "跳过：第 " + cell + " 格 " + error) + " 位置=" + target.X + "," + target.Y);
-                return error == null;
+                clickedAt = target; cameFrom = old;
+                Interlocked.Exchange(ref staleUntil, clock.ElapsedMilliseconds + StaleMs);
             }
             finally { suppressMove = false; }
+
+            // 再确认一次：系统太忙时移动可能绕过钩子，指针仍会被带回格子旁边。
+            Thread.Sleep(2);
+            Native.POINT now;
+            if (StillInGame() && Native.GetCursorPos(out now) && IsStale(now, target, old))
+                Note("指针被带回格子旁 " + now.X + "," + now.Y + "，再次放回" + (Place(old) ? "成功" : "失败"));
+            return error == null;
+        }
+
+        /// <summary>p 明显是从格子 cell 出发的，而不是从指针原位置 old 出发的。</summary>
+        internal static bool IsStale(Native.POINT p, Native.POINT cell, Native.POINT old)
+        {
+            return 4 * Distance(p, cell) < Distance(p, old);
+        }
+
+        private static double Distance(Native.POINT a, Native.POINT b)
+        {
+            double x = (double)a.X - b.X, y = (double)a.Y - b.Y;
+            return Math.Sqrt(x * x + y * y);
         }
 
         private static bool Place(Native.POINT p)

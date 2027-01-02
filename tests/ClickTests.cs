@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -140,7 +141,58 @@ namespace FarSeer
             eq(null, GameClick.At(pump.Handle, FakePump.Button(5), world, p => pump.Place(p.Y > 600 && ++tries < 3 ? FakePump.Button(9) : p), p => tries >= 3), "click: retries when shaken");
             Thread.Sleep(50);
             lock (pump.Clicks) eq("5", string.Join(" ", pump.Clicks), "click: shaken pointer clicks the right button once");
+
+            // 放回时前两次没成功：必须继续放，直到到位
+            int back = 0;
+            GameClick.At(pump.Handle, FakePump.Button(5), world, p => p.Y > 600 ? pump.Place(p) : ++back >= 3 && pump.Place(p), p => true);
+            eq(3, back, "click: keeps putting the pointer back until it is there");
+
+            // 点下之前游戏卡住：指针很快放回，不会停在格子上等
+            Thread.Sleep(50);
+            pump.Freeze = false;
+            var stay = new Stopwatch(); long stayed = -1;
+            GameClick.At(pump.Handle, FakePump.Button(5), world, p =>
+            {
+                if (p.Y > 600) { pump.Freeze = true; SpinWait.SpinUntil(() => pump.Frozen, 5000); stay.Restart(); }
+                else if (stayed < 0) stayed = stay.ElapsedMilliseconds;
+                return pump.Place(p);
+            }, p => true);
+            pump.Freeze = false; SpinWait.SpinUntil(() => !pump.Frozen, 5000);
+            eq(true, stayed >= 0 && stayed < 600, "click: pointer leaves the button soon when the game stalls: " + stayed + "ms");
+            Stale(eq);
             pump.Stop = true; t.Join(1000);
+        }
+
+        /// <summary>直接把移动事件交给鼠标钩子，检查刚放回指针时哪些被丢弃。不移动真实鼠标。</summary>
+        private static void Stale(Action<object, object, string> eq)
+        {
+            const BindingFlags any = BindingFlags.NonPublic | BindingFlags.Instance;
+            var c = new Config { Version = 3, Sound = false }; c.Normalize();
+            using (var rt = new Runtime(c))
+            {
+                Action<string, object> set = (name, v) => typeof(Runtime).GetField(name, any).SetValue(rt, v);
+                var hook = typeof(Runtime).GetMethod("OnMouseHook", any);
+                Func<int, int, int, int, bool> dropped = (x, y, flags, extra) =>
+                {
+                    var m = new Native.MSLLHOOKSTRUCT { pt = new Native.POINT { X = x, Y = y }, flags = flags, dwExtraInfo = new IntPtr(extra) };
+                    IntPtr p = Marshal.AllocHGlobal(Marshal.SizeOf(m));
+                    try { Marshal.StructureToPtr(m, p, false); return (IntPtr)hook.Invoke(rt, new object[] { 0, new IntPtr(Native.WM_MOUSEMOVE), p }) == new IntPtr(1); }
+                    finally { Marshal.FreeHGlobal(p); }
+                };
+                set("active", true);
+                set("clickedAt", new Native.POINT { X = 3200, Y = 1900 }); set("cameFrom", new Native.POINT { X = 1500, Y = 900 });
+                eq(false, dropped(3210, 1905, 0, 0), "stale: hand may go anywhere long after a click");
+                set("staleUntil", long.MaxValue);
+                eq(true, dropped(3210, 1905, 0, 0), "stale: late move from the cell is dropped");
+                eq(false, dropped(1512, 893, 0, 0), "stale: normal hand move passes right after a click");
+                eq(false, dropped(3200, 1900, 1, 0), "stale: own SetCursorPos passes");
+                set("cameFrom", new Native.POINT { X = 3190, Y = 1890 });
+                eq(false, dropped(3170, 1880, 0, 0), "stale: pointer already near the cell can move away");
+                set("suppressMove", true);
+                eq(true, dropped(1512, 893, 0, 0), "stale: all hand moves blocked during the click");
+                set("active", false);
+                eq(false, dropped(3210, 1905, 0, 0), "stale: nothing is dropped outside the game");
+            }
         }
     }
 }

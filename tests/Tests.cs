@@ -582,12 +582,25 @@ namespace FarSeer
                     }) { IsBackground = true };
                     shaker.Start();
                     clicks.Clear();
+                    // 晃动本身会让指针漂移三百多像素，所以只看它有没有落进右下角的按钮区。
+                    var astray = new List<string>(); Native.POINT where;
                     for (int round = 0; round < 8; round++)
-                        foreach (char c in "MSHAGDFQWER") { Tap(c); clicks.Add(game.Take()); }
+                        foreach (char c in "MSHAGDFQWER")
+                        {
+                            Native.SetCursorPos(before.X, before.Y); // 晃动会让指针慢慢漂走，每次从同一处开始
+                            Tap(c); clicks.Add(game.Take());
+                            Native.GetCursorPos(out where);
+                            int dx = where.X - before.X, dy = where.Y - before.Y;
+                            if (dx > 420 && dy > 250) astray.Add(c + ":" + dx + "," + dy);
+                        }
                     stop = true; shaker.Join();
+                    if (realMouse > 0) Console.WriteLine("SKIP e2e pointer returns：测试期间有人动了鼠标");
+                    else eq("", string.Join(" ", astray), "e2e pointer returns from the cell while mouse is moving");
+                    Console.WriteLine("指针被再次放回 " + rt.Diagnostics().Split((char)10).Count(s => s.Contains("被带回")) + " 次（最近 60 条记录内）");
                     string once = "C0,0 C1,0 C2,0 C3,0 C0,1 C1,1 C2,1 C0,2 C1,2 C2,2 C3,2";
                     eq(string.Join(" ", Enumerable.Repeat(once, 8)), string.Join(" ", clicks), "e2e 88 clicks while mouse is moving");
                     game.Take();
+                    if (Environment.GetCommandLineArgs().Contains("--shake")) return; // 只比较晃动时的表现
 
                     Key(0xA4, true); Tap('Q'); string log = game.Take(); Key(0xA4, false);
                     eq(true, log.Contains("U12 C-2,0 D12"), "e2e Alt+Q clicks item slot 1 without Alt: " + log);
@@ -616,7 +629,9 @@ namespace FarSeer
                     Tap((int)Keys.W); game.Take();
                     Config smart = cfg.Clone(); smart.SmartGrid[8] = true; rt.Engine.SetConfig(smart);
                     Native.SetCursorPos(before.X, before.Y); Thread.Sleep(50);
-                    Tap((int)Keys.Q); Thread.Sleep(100); eq("C0,2 C-9,-6", game.Take(), "e2e smart cast confirms at cursor");
+                    // 智能施法会真的点下去：有别的窗口盖在上面时绝不能点到它。
+                    if (WindowFromPoint(before) != hwnd) throw new Exception("测试窗口被别的窗口盖住：[" + ClassOf(WindowFromPoint(before)) + "]，请移开后再试");
+                    Tap((int)Keys.Q); Thread.Sleep(100); eq("C0,2 C-9,-6", game.Take(), "e2e smart cast confirms at cursor; real mouse=" + realMouse + ", front=" + (Native.GetForegroundWindow() == hwnd) + "\n" + string.Join("\n", rt.Diagnostics().Split((char)10).Reverse().Take(5).Reverse()));
                     Key(0xA2, true); Tap((int)Keys.Q); Thread.Sleep(100); Key(0xA2, false); log = game.Take();
                     eq(true, log.Contains("C0,2") && !log.Contains("C-9"), "e2e Ctrl gives normal cast: " + log);
 

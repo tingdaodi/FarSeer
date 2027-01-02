@@ -13,6 +13,7 @@ namespace FarSeer
     internal static class GameClick
     {
         private const int WM_LBUTTONUP = 0x202;
+        private const int StuckMs = 150; // 指针停在格子上时最多等这么久；游戏卡顿时宁可放弃，也不让指针久留
         /// <summary>每次垫的空消息条数。游戏逐条取完才去画面，约占用它一两毫秒，足够把指针放回去。</summary>
         internal static int Filler = 400;
 
@@ -42,18 +43,19 @@ namespace FarSeer
                 {
                     if (!place(target)) { Thread.Sleep(1); continue; }
                     if (!SendNotifyMessage(hwnd, Native.WM_MOUSEMOVE, IntPtr.Zero, at)) return "游戏拒绝接收，错误 " + Marshal.GetLastWin32Error();
-                    if (!Wait(hwnd, 300)) return "游戏没有响应";
+                    if (!Wait(hwnd, StuckMs)) return "游戏没有响应";
                     placed = stays(target); // 手正在快速移动时可能被带偏；没偏才说明游戏读到的是这一格
                 }
                 if (!placed) return "指针未到位"; // 宁可不点，也不点错
                 SendNotifyMessage(hwnd, Native.WM_LBUTTONDOWN, new IntPtr(1), at);
                 SendNotifyMessage(hwnd, WM_LBUTTONUP, IntPtr.Zero, at);
                 Hold(hwnd);
-                return Wait(hwnd, 2000) ? null : "游戏处理超时";
+                // 超时也不影响这次点击：三条消息已按顺序排好，游戏恢复后先处理点击，再处理放回。
+                return Wait(hwnd, StuckMs) ? null : "游戏处理超时";
             }
             finally
             {
-                place(old);
+                for (int i = 0; i < 8 && !place(old); i++) Thread.Sleep(1);
                 SendNotifyMessage(hwnd, Native.WM_MOUSEMOVE, IntPtr.Zero, ClientPoint(hwnd, old));
             }
         }
