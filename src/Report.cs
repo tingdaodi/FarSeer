@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 namespace FarSeer
 {
-    /// <summary>“复制诊断信息”的内容。不含文件路径（可能带有用户名）、方案名称和聊天内容。</summary>
+    /// <summary>“诊断信息”的内容。不含文件路径（可能带有用户名）、方案名称和聊天内容。</summary>
     internal static class Report
     {
         public static string Build(Config c, string viewStatus, bool gameElevated, string actions)

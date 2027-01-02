@@ -13,7 +13,7 @@ namespace FarSeer
         public static void Run(Action<object, object, string> eq)
         {
             Exception failure = null;
-            var t = new Thread(() => { try { Saving(eq); ManageProfiles(eq); Pages(eq); Check(eq); Calibration(eq); Fit(eq); Diagnostics(eq); } catch (Exception ex) { failure = ex; } });
+            var t = new Thread(() => { try { Saving(eq); ManageProfiles(eq); Pages(eq); Preview(eq); Panel(eq); Check(eq); Dialogs(eq); Calibration(eq); Fit(eq); Diagnostics(eq); } catch (Exception ex) { failure = ex; } });
             t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join();
             eq(null, failure == null ? null : failure.ToString(), "settings form works");
         }
@@ -44,6 +44,7 @@ namespace FarSeer
             finally { File.Delete(path); }
         }
 
+        private static Config Saved(string path) { string problem; return Config.Load(path, out problem); }
         private static T Find<T>(Control c, string text) where T : Control { return All(c).OfType<T>().Single(x => x.Text.StartsWith(text)); }
         private static System.Collections.Generic.IEnumerable<Control> All(Control c) { return c.Controls.Cast<Control>().SelectMany(x => new[] { x }.Concat(All(x))); }
 
@@ -52,6 +53,13 @@ namespace FarSeer
             With((form, runtime, path) =>
             {
                 eq(false, form.Dirty, "clean after opening");
+                eq("Plain,1", Find<FlatButton>(form, "保存并应用").Look + "," + All(form).OfType<Label>().Count(l => l.Text == "已全部保存"), "save button quiet when clean");
+                FlatButton flip = All(form).OfType<FlatButton>().Single(b => b.Text.StartsWith("开启（") || b.Text.StartsWith("暂停（"));
+                for (int i = 0; i < 2; i++)
+                {
+                    flip.PerformClick();
+                    eq(runtime.Engine.On ? "暂停,Plain" : "开启,Primary", flip.Text.Substring(0, 2) + "," + flip.Look, "turning on is the main action only while paused");
+                }
                 var bars = Find<CheckBox>(form, "游戏自带的常显血条");
                 bars.Checked = !bars.Checked; eq(true, form.Dirty, "native bars count as unsaved");
                 bars.Checked = !bars.Checked; eq(false, form.Dirty, "native bars back to saved");
@@ -61,6 +69,7 @@ namespace FarSeer
                 eq(false, Find<CheckBox>(form, "游戏中屏蔽 Win 键").Checked || Find<CheckBox>(form, "切换时播放提示音").Checked, "options kept by default keys");
                 eq(true, All(form).OfType<NumericUpDown>().Any(n => n.Value == 50), "delay kept by default keys");
                 eq(1, All(form).OfType<CheckBox>().Count(b => b.Text == "智能" && b.Checked), "smart cast kept by default keys");
+                eq("Primary,1", Find<FlatButton>(form, "保存并应用").Look + "," + All(form).OfType<Label>().Count(l => l.Text == "● 有未保存的修改"), "unsaved edits stand out");
 
                 int asked = 0;
                 form.AskSave = () => { asked++; return DialogResult.Cancel; };
@@ -104,6 +113,12 @@ namespace FarSeer
                 form.SwitchFromGame("乙"); eq("甲,乙,丙>乙", names(), "direct switch");
                 form.SwitchFromGame(null); form.SwitchFromGame(null); eq("甲,乙,丙>甲", names(), "next wraps around");
                 form.SwitchFromGame("没有"); eq("甲,乙,丙>甲", names(), "unknown profile ignored"); eq(false, form.Dirty, "nothing unsaved after switching");
+
+                string asked = null;
+                form.AskDelete = name => { asked = name; return false; }; form.DeleteProfile();
+                eq("甲|甲,乙,丙>甲", asked + "|" + names(), "delete asks first, cancel keeps it");
+                form.AskDelete = name => true; form.DeleteProfile();
+                eq("乙,丙>乙", names(), "deleted after confirming");
             });
         }
 
@@ -111,20 +126,113 @@ namespace FarSeer
         {
             With((form, runtime, path) =>
             {
-                TabControl tabs = All(form).OfType<TabControl>().Single();
-                eq("键位,画面,功能,工具", string.Join(",", tabs.TabPages.Cast<TabPage>().Select(p => p.Text)), "pages");
+                Func<string, FlatButton> nav = name => All(form).OfType<FlatButton>().Single(b => b.Look == Look.Nav && b.Text == name);
+                eq("键位,画面,功能,工具", string.Join(",", All(form).OfType<FlatButton>().Where(b => b.Look == Look.Nav).Select(b => b.Text)), "pages");
                 Size size = form.Size;
-                foreach (TabPage p in tabs.TabPages)
+                for (int i = 0; i < form.Pages.Count; i++)
                 {
-                    tabs.SelectedTab = p; Application.DoEvents();
-                    Control content = p.Controls[0];
-                    eq(true, content.Right <= p.ClientSize.Width && content.Bottom <= p.ClientSize.Height, "page fits: " + p.Text + " " + content.Bounds + " in " + p.ClientSize);
-                    eq(size, form.Size, "window keeps its size on " + p.Text);
-                }
-                eq(false, form.Dirty, "turning pages changes nothing");
+                    string name = MainForm.PageNames[i];
+                    nav(name).PerformClick(); Application.DoEvents();
+                    Control page = form.Pages[i];
+                    eq(name, string.Join(",", form.Pages.Where(p => p.Visible).Select(p => MainForm.PageNames[form.Pages.IndexOf(p)])), "only one page shown: " + name);
+                    eq(true, nav(name).Selected, "chosen page marked: " + name);
+                    eq(true, page.Right <= page.Parent.Width && page.Bottom <= page.Parent.Height, "page fits: " + name + " " + page.Bounds + " in " + page.Parent.Size);
+                    foreach (Control c in All(page)) eq(true, c.Left >= 0 && c.Top >= 0 && c.Right <= c.Parent.Width && c.Bottom <= c.Parent.Height, "inside its card: " + name + " " + c.GetType().Name + " " + c.Text + " " + c.Bounds + " in " + c.Parent.Size);
+                    eq(size, form.Size, "window keeps its size on " + name);
+                }                eq(false, form.Dirty, "turning pages changes nothing");
+
+                var save = Find<FlatButton>(form, "保存并应用"); var sound = Find<CheckBox>(form, "切换时播放提示音");
+                form.ShowPage(3); eq(false, save.Visible, "nothing to save on the tools page");
+                sound.Checked = !sound.Checked; form.ShowPage(3); eq(true, save.Visible, "save stays while there are unsaved edits");
+                sound.Checked = !sound.Checked; form.ShowPage(2); eq(true, save.Visible, "save back on other pages");
+
+                var launch = All(form).OfType<FlatButton>().Single(b => b.Look == Look.Launch); Size size0 = launch.Size;
+                form.GameRunning = () => true; form.UpdateLaunch();
+                eq("False,游戏运行中," + size0, launch.Enabled + "," + launch.Text + "," + launch.Size, "cannot start the game twice");
+                form.GameRunning = () => false; form.UpdateLaunch(); eq("True,启动游戏", launch.Enabled + "," + launch.Text, "start again after the game exits");
             });
         }
 
+        /// <summary>键盘预览：跟着没保存的按键变，只在键位页显示，开关和位置会记住，不算未保存的修改。</summary>
+        private static void Preview(Action<object, object, string> eq)
+        {
+            With((form, runtime, path) =>
+            {
+                Func<string, KeyBox> box = title => All(form).OfType<KeyCell>().Single(c => c.Title == title).Box;
+                Func<string, KeyCell> cell = title => All(form).OfType<KeyCell>().Single(c => c.Title == title);
+                eq(null, form.Keyboard, "preview closed by default");
+                form.SetPreview(true);
+                KeyboardView v = form.Keyboard.View;
+                eq("True,True,True", form.Keyboard.Visible + "," + runtime.Engine.Config.KeyboardOn + "," + Saved(path).KeyboardOn, "preview open and remembered");
+                eq("移动,停止,编队,", v.UseOf("P") + "," + v.UseOf("S") + "," + v.UseOf("1") + "," + v.UseOf("Z"), "uses shown");
+                eq(false, form.Dirty, "opening the preview is not an edit");
+
+                form.ActiveControl = box("停止"); box("停止").Text = "P";
+                eq("冲突,", v.UseOf("P") + "," + v.UseOf("S"), "unsaved edit shown at once");
+                eq("True,True,False", cell("移动").Clash + "," + cell("停止").Clash + "," + cell("攻击").Clash, "clashing cells marked");
+                eq(true, form.Keyboard.Note.Contains("P（移动、停止）"), "clash explained: " + form.Keyboard.Note);
+                box("停止").Text = "Alt+1"; eq("1,停止", v.Layer + "," + v.UseOf("1"), "follows the edited cell to the Alt layer");
+                eq("False,False", cell("移动").Clash + "," + cell("停止").Clash, "marks cleared");
+                box("停止").Text = "Ctrl+Alt+S"; eq(true, form.Keyboard.Note.Contains("不在图上：Ctrl+Alt+S"), "keys off the picture listed: " + form.Keyboard.Note);
+                var bar = Find<CheckBox>(form, "始终显示友军血条"); eq(true, bar.AccessibleDescription.Contains("Ctrl+["), "health bar hint names its hotkey");
+                string was = box("友军血条").Text; box("友军血条").Text = "F7"; eq(true, bar.AccessibleDescription.Contains("按 F7 "), "hint follows the hotkey");
+                box("友军血条").Text = ""; eq(true, bar.AccessibleDescription.Contains("没有设热键"), "hint without a hotkey"); box("友军血条").Text = was;
+                Func<Control, int> pageOf = c => form.Pages.ToList().FindIndex(p => All(p).Contains(c));
+                eq("0,0,2,2", pageOf(Find<CheckBox>(form, "学习技能联动")) + "," + pageOf(box("直达本方案")) + "," + pageOf(bar) + "," + pageOf(Find<CheckBox>(form, "游戏自带的常显血条")), "profile settings with the keys, health bars together");
+                box("停止").Text = "S"; eq("0,False", v.Layer + "," + form.Dirty, "back to saved");
+
+                form.ShowPage(1); eq(false, form.Keyboard.Visible, "hidden on other pages");
+                form.ShowPage(0); eq(true, form.Keyboard.Visible, "shown again on the keys page");
+                form.Keyboard.Close();
+                eq("False,False,False", form.Keyboard.Visible + "," + Saved(path).KeyboardOn + "," + form.Dirty, "closing is remembered");
+            });
+
+            var area = new Rectangle(0, 0, 2000, 1000); var size = new Size(700, 400);
+            eq(true, MainForm.Beside(new Rectangle(100, 50, 900, 700), size, area).X > 1000, "preview right of the window");
+            eq(true, MainForm.Beside(new Rectangle(1050, 50, 900, 700), size, area).X < 350, "preview left when the right is full");
+            eq(new Point(1300, 600), MainForm.Beside(new Rectangle(500, 50, 1000, 700), size, area), "preview in the corner when neither fits");
+            eq("100,300", MainForm.MakeRoom(new Rectangle(100, 50, 900, 700), 700, area) + "," + MainForm.MakeRoom(new Rectangle(300, 50, 1400, 700), 700, area), "window stays when the preview fits or never can");
+            eq(2000 - 700 - Ui.S(8) - 1100, MainForm.MakeRoom(new Rectangle(450, 50, 1100, 700), 700, area), "window makes room for the preview");
+            eq("0,1,2,3,-1,-1,-1", string.Join(",", new[] { "Q", "Alt+Q", "Ctrl+Q", "Shift+Q", "Ctrl+Alt+Q", "Num1", "" }.Select(k => KeyboardView.LayerOf(k))), "layers");
+
+            // 图上标的冲突必须和保存时的检查一致。
+            Config c2 = Sample();
+            eq(0, new KeyMap(c2).Clashes.Count(), "no clash in the sample"); eq(0, c2.Validate(null).Count, "sample is valid");
+            c2.ToggleKey = "Alt+Q"; c2.Items[0] = "Alt+Q";
+            eq(c2.Validate(null).Count > 0, new KeyMap(c2).Clash("Alt+Q"), "clash agrees with the check before saving");
+        }
+
+        private static void Panel(Action<object, object, string> eq)
+        {
+            With((form, runtime, path) =>
+            {
+                form.AskName = (title, old, copy) => new MainForm.NameAnswer { Name = "乙" }; form.NewProfile();
+                using (TrayPanel p = form.NewPanel())
+                {
+                    p.StartPosition = FormStartPosition.Manual; p.Location = new Point(-5000, -5000); p.Show();
+                    Func<string, FlatButton> row = name => All(p).OfType<FlatButton>().Single(b => b.Look == Look.Nav && b.Text == name);
+                    string first = runtime.Engine.Config.Profiles[0].Name;
+                    eq("False,True", row(first).Selected + "," + row("乙").Selected, "panel marks the current profile");
+                    row(first).PerformClick();
+                    eq(first, runtime.Engine.Config.ActiveProfile, "profile switched from panel"); eq("True,False", row(first).Selected + "," + row("乙").Selected, "mark follows");
+
+                    bool on = runtime.Engine.On;
+                    Find<Button>(p, on ? "暂停（" : "开启（").PerformClick(); eq(!on, runtime.Engine.On, "remapping flipped from panel");
+                    eq(1, All(p).OfType<Button>().Count(b => b.Text.StartsWith(on ? "开启（" : "暂停（")), "panel button follows");
+
+                    // 有未保存的修改：先叫回主窗口再问，选“取消”就不切换。
+                    Find<CheckBox>(form, "鼠标锁定").Checked = false; form.Hide();
+                    bool seen = false; form.AskSave = () => { seen = form.Visible; return DialogResult.Cancel; };
+                    row("乙").PerformClick();
+                    eq("True," + first, seen + "," + runtime.Engine.Config.ActiveProfile, "asks in the main window before switching");
+                    form.AskSave = () => DialogResult.No;
+                }
+                form.Close();
+            });
+            var screen = new Rectangle(0, 0, 1920, 1040); var panel = new Size(300, 400);
+            eq(true, screen.Contains(new Rectangle(TrayPanel.Place(new Point(1915, 1075), panel, screen), panel)), "panel stays above the taskbar");
+            eq(true, screen.Contains(new Rectangle(TrayPanel.Place(new Point(3, 2), panel, screen), panel)), "panel stays on screen at the top left");
+        }
         private static void Check(Action<object, object, string> eq)
         {
             string dir = Path.Combine(Path.GetTempPath(), "farseer-check-" + Guid.NewGuid().ToString("N")), config = Path.Combine(dir, "config.json"), key = @"Software\FarSeer.Tests." + Guid.NewGuid().ToString("N");
@@ -168,11 +276,30 @@ namespace FarSeer
                 using (var f = new CheckForm(form.Examine, t => copied = t) { StartPosition = FormStartPosition.Manual, Location = new Point(-5000, -5000) })
                 {
                     f.Show();
-                    int rows = All(f).Count(x => x is Label);
-                    Find<Button>(f, "重新检查").PerformClick(); eq(rows, All(f).Count(x => x is Label), "check again replaces the list");
+                    int rows = All(f).Count(x => x is Label); Size full = f.Size; int card = All(f).OfType<Card>().Single().Height;
+                    Find<Button>(f, "重新检查").PerformClick(); eq(rows, All(f).Count(x => x is Label), "check again replaces the list"); eq(full + " " + card, f.Size + " " + All(f).OfType<Card>().Single().Height, "check again keeps the layout");
                     Find<Button>(f, "复制结果").PerformClick(); eq(true, copied != null && copied.Contains("游戏目录"), "check result copied");
                 }
             });
+        }
+
+        /// <summary>弹窗和主窗口同一种样式，内容都放得下。</summary>
+        private static void Dialogs(Action<object, object, string> eq)
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "farseer-dialogs-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                foreach (Dialog d in new Dialog[] { new AboutForm("Eye"), new IconForm("Eye", n => true), new FontForm(dir, () => false), new ResolutionForm(new Size(1024, 768), () => false, s => { }) })
+                    using (d)
+                    {
+                        d.StartPosition = FormStartPosition.Manual; d.Location = new Point(-5000, -5000); d.Show(); Application.DoEvents();
+                        eq(0, All(d).OfType<Button>().Count(b => !(b is FlatButton)), "no plain system buttons: " + d.Text);
+                        eq(true, d.CancelButton != null, "Esc closes: " + d.Text);
+                        foreach (Control c in All(d)) eq(true, c.Left >= 0 && c.Top >= 0 && c.Right <= c.Parent.ClientSize.Width && c.Bottom <= c.Parent.ClientSize.Height, "inside the dialog: " + d.Text + " " + c.GetType().Name + " " + c.Text + " " + c.Bounds + " in " + c.Parent.ClientSize);
+                    }
+            }
+            finally { Directory.Delete(dir, true); }
         }
 
         private static void Calibration(Action<object, object, string> eq)

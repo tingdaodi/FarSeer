@@ -40,41 +40,28 @@ namespace FarSeer
     }
 
     /// <summary>选择图标。点一款立即生效。</summary>
-    internal sealed class IconForm : Form
+    internal sealed class IconForm : Dialog
     {
-        public IconForm(string current, Func<string, bool> choose)
+        public IconForm(string current, Func<string, bool> choose) : base("更换图标")
         {
-            Text = "更换图标";
-            Font = new Font("Microsoft YaHei UI", 9F);
-            AutoScaleDimensions = new SizeF(96F, 96F);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            StartPosition = FormStartPosition.CenterParent;
-            MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
-            AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
-
-            int size;
-            using (var g = CreateGraphics()) size = (int)(72 * g.DpiX / 96);
-            var root = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(12) };
             var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
             for (int i = 0; i < AppIcon.Names.Length; i++)
             {
                 string name = AppIcon.Names[i];
                 var b = new RadioButton
                 {
-                    Appearance = Appearance.Button, Text = AppIcon.Titles[i], Image = AppIcon.Draw(name, size),
+                    Appearance = Appearance.Button, Text = AppIcon.Titles[i], Image = AppIcon.Draw(name, Ui.S(72)), FlatStyle = FlatStyle.Flat, BackColor = Color.White,
                     TextImageRelation = TextImageRelation.ImageAboveText, TextAlign = ContentAlignment.MiddleCenter,
                     AutoSize = true, MinimumSize = new Size(100, 110), Checked = name == AppIcon.Valid(current)
                 };
+                b.FlatAppearance.BorderColor = Ui.Edge; b.FlatAppearance.CheckedBackColor = Ui.Chosen; b.FlatAppearance.MouseOverBackColor = Ui.Tint;
                 b.Click += delegate { if (!choose(name)) Close(); };
                 row.Controls.Add(b);
             }
-            root.Controls.Add(row);
-            root.Controls.Add(new Label { AutoSize = true, Margin = new Padding(3, 8, 3, 8),
-                Text = "点一款立即生效，窗口、任务栏和托盘会一起更换。\nFarSeer.exe 文件和快捷方式的图标不变。" });
-            var close = new Button { Text = "关闭", AutoSize = true, DialogResult = DialogResult.OK, Anchor = AnchorStyles.Right };
-            root.Controls.Add(close);
-            Controls.Add(root);
+            var note = new Label { AutoSize = true, ForeColor = Ui.Soft, Margin = new Padding(3, 8, 3, 0),
+                Text = "点一款立即生效，窗口、任务栏和托盘会一起更换。\nFarSeer.exe 文件和快捷方式的图标不变。" };
+            FlatButton close = CloseButton();
+            Fill(new Control[] { row, note }, close);
             AcceptButton = close; CancelButton = close;
         }
     }

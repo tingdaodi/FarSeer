@@ -579,7 +579,7 @@ namespace FarSeer
             int now = 0;
             if (window != IntPtr.Zero) Native.GetWindowThreadProcessId(window, out now);
             if (now != pid) { pid = now; touched = false; applied = ViewPatch.DefaultHeight; heightChanged = 0; done = null; failures = 0; needsAdmin = heightReady = false; health = Health.Waiting; }
-            if (pid == 0) { status = "已记住设置，点上方“启动游戏”进入后自动生效"; return; }
+            if (pid == 0) { status = "已记住设置，等待游戏启动"; return; }
 
             Native.RECT r;
             if (Native.IsIconic(window) || !Native.GetClientRect(window, out r) || r.Right <= 0 || r.Bottom <= 0) return;

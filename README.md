@@ -8,9 +8,9 @@
 
 *A small open-source hotkey and display helper for single-player Warcraft III: The Frozen Throne on Windows.*
 
-![FarSeer V3.17 主界面](docs/screenshot.png)
+![FarSeer V4.0 主界面](docs/screenshot.png)
 
-*V3.17 的键位页。[V3.16 稳定版](#版本选择)是单页界面。*
+*V4.0 的键位页。[V3.16 稳定版](#版本选择)是单页界面。*
 
 > [!WARNING]
 > **仅供单机和本地游戏使用，请勿用于联机对战。**
@@ -21,11 +21,12 @@
 | 版本 | 适合 | 界面 |
 |---|---|---|
 | [**V3.16**](https://github.com/tingdaodi/FarSeer/releases/tag/v3.16.0) | 想要**稳定**，推荐多数人使用 | 单页，所有设置在一个窗口里 |
-| [**V3.17**](https://github.com/tingdaodi/FarSeer/releases/tag/v3.17.0) | 想用**新界面**、方案直达键和一键自检 | 分为键位、画面、功能、工具四页 |
+| [**V3.17**](https://github.com/tingdaodi/FarSeer/releases/tag/v3.17.0) | 想用方案直达键和一键自检，习惯传统样式 | 顶部标签，分为四页 |
+| [**V4.0**](https://github.com/tingdaodi/FarSeer/releases/tag/v4.0.0) | 想用**全新界面**、键盘预览和托盘面板 | 左侧导航，卡片和开关 |
 
-- 两个版本的设置通用，可以随时更换。V3.16 不认识直达键，在 V3.16 里保存设置后，直达键要重新设。
-- V3.16 有一个已知问题：全屏游戏最小化后的几秒内，按键可能被误拦。V3.17 已修复。
-- 本页和使用说明按 V3.17 编写。使用 V3.16 时，请看 [V3.16 的说明](https://github.com/tingdaodi/FarSeer/blob/v3.16.0/docs/usage.md)。
+- 各版本的设置通用，可以随时更换。V3.16 不认识直达键，在 V3.16 里保存设置后，直达键要重新设。
+- V3.16 有一个已知问题：全屏游戏最小化后的几秒内，按键可能被误拦。V3.17 起已修复。
+- 本页和使用说明按 V4.0 编写。使用旧版时，请看 [V3.16 的说明](https://github.com/tingdaodi/FarSeer/blob/v3.16.0/docs/usage.md)或 [V3.17 的说明](https://github.com/tingdaodi/FarSeer/blob/v3.17.0/docs/usage.md)。
 - 更早的版本以 V3.16 的界面为准，各版变化见[更新日志](CHANGELOG.md)。
 
 <details>
@@ -36,22 +37,36 @@
 </details>
 
 <details>
-<summary><b>V3.17 其他三页截图</b></summary>
+<summary><b>V3.17 界面截图</b></summary>
 
-**画面**
-
-![V3.17 画面页](docs/screenshots/v3.17-display.png)
-
-**功能**
-
-![V3.17 功能页](docs/screenshots/v3.17-options.png)
-
-**工具**
-
-![V3.17 工具页](docs/screenshots/v3.17-tools.png)
+![V3.17 界面](docs/screenshots/v3.17-keys.png)
 
 </details>
 
+<details>
+<summary><b>V4.0 更多截图</b></summary>
+
+**键盘预览**
+
+![V4.0 键盘预览](docs/screenshots/v4.0-keyboard.png)
+
+**托盘面板**
+
+![V4.0 托盘面板](docs/screenshots/v4.0-tray.png)
+
+**画面**
+
+![V4.0 画面页](docs/screenshots/v4.0-display.png)
+
+**功能**
+
+![V4.0 功能页](docs/screenshots/v4.0-options.png)
+
+**工具**
+
+![V4.0 工具页](docs/screenshots/v4.0-tools.png)
+
+</details>
 ## 为什么做这个工具
 
 网上的改键工具大多不公开源码，很难确认有没有夹带木马。FarSeer 的做法是：
@@ -68,6 +83,8 @@
 | 改键 | 技能栏 12 格、包裹栏 6 格都能改，画面里的鼠标指针不会跳动 |
 | 智能施法 | 按一下键，直接对鼠标位置施放，每格单独开关 |
 | 多套方案 | 每张地图存一套键位，游戏里可以轮流切换或按直达键切换，也能改名、导入导出 |
+| 键盘预览 | 一张键盘图，标出每个键的用途、冲突和空着的键，改键位时跟着变 |
+| 托盘面板 | 点托盘图标就能看状态、切方案、启动游戏、开启或暂停改键 |
 | 视野高度 | 建议启动游戏前在窗口里设好；也可以开启 `Ctrl` + 滚轮，在游戏里微调 |
 | 宽屏修正 | 战场和人物不再被横向拉宽 |
 | 开全图 | 新开的单人地图开局就是全图，不用输入秘籍 |
@@ -120,7 +137,7 @@ gh attestation verify .\FarSeer.exe --repo tingdaodi/FarSeer
 
 ### 第一次使用
 
-1. 运行 `FarSeer.exe`（自己编译的在 `bin` 文件夹里），改好键位，勾选需要的功能，点“保存并应用”。
+1. 运行 `FarSeer.exe`（自己编译的在 `bin` 文件夹里），改好键位，打开需要的功能，点“保存并应用”。
 2. 点“启动游戏”。没有自动找到游戏时，先点“选择游戏目录”。
 3. 进入地图后按 `Home` 开启改键，再按一次暂停。需要打字时请先暂停。
 4. 如果按键点错了格子，用“工具”页的“校准格子位置”校准一次，步骤见[使用说明](docs/usage.md#校准格子位置)。
@@ -130,7 +147,7 @@ gh attestation verify .\FarSeer.exe --repo tingdaodi/FarSeer
 | 热键 | 作用 |
 |---|---|
 | `Home` | 开启或暂停改键 |
-| `Ctrl` + 滚轮 | 调节视野高度（默认关闭，需勾选“视野高度”和“游戏里用 Ctrl+滚轮调节”） |
+| `Ctrl` + 滚轮 | 调节视野高度（默认关闭，需打开“视野高度”和“游戏里用 Ctrl+滚轮调节”） |
 | `Ctrl+Home` | 切换到下一套方案 |
 | `Ctrl+End` | 输入全图秘籍，用于正在玩的这一局 |
 | `Ctrl+[` / `Ctrl+]` | 显示友军 / 敌军血条 |
@@ -164,7 +181,7 @@ gh attestation verify .\FarSeer.exe --repo tingdaodi/FarSeer
 <summary><b>视野高度、宽屏修正、开全图或修复文字重叠没有生效</b></summary>
 
 请用工具里的“启动游戏”进入。如果游戏已经用别的方式打开，点“以管理员身份重启”，游戏不用重开。
-是否成功，看“画面”页里灰色的状态文字。开全图只对之后新开的地图有效。
+是否成功，看“画面”页上方的状态文字。开全图只对之后新开的地图有效。
 
 </details>
 
@@ -173,7 +190,7 @@ gh attestation verify .\FarSeer.exe --repo tingdaodi/FarSeer
 
 这是游戏自身的错误：字库缓存太小，存满后新字会占用旧字的格子，于是文字叠在一起，或者显示成别的字。4K 分辨率下更容易出现。
 
-在“画面”里勾选“修复文字重叠”并保存，再用“启动游戏”进入。必须用“启动游戏”，因为扩大缓存要赶在游戏创建字体之前。
+在“画面”页打开“修复文字重叠和错字”并保存，再用“启动游戏”进入。必须用“启动游戏”，因为扩大缓存要赶在游戏创建字体之前。
 详细原因见[使用说明](docs/usage.md#文字重叠)。
 
 </details>
@@ -199,7 +216,7 @@ gh attestation verify .\FarSeer.exe --repo tingdaodi/FarSeer
 
 - 地图名
 - 做了什么，结果和预期有什么不同
-- 在“工具”页点“复制诊断信息”得到的内容（已包含工具、游戏和 Windows 的版本），提交前请自己先看一遍
+- 在“工具”页复制“诊断信息”得到的内容（已包含工具、游戏和 Windows 的版本），提交前请自己先看一遍
 - 程序旁有 `error.log` 时，也请附上，同样先看一遍
 
 ## 参与开发

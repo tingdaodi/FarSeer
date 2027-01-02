@@ -9,7 +9,7 @@ using System.Windows.Forms;
 namespace FarSeer
 {
     /// <summary>选择、预览和恢复游戏字体。</summary>
-    internal sealed class FontForm : Form
+    internal sealed class FontForm : Dialog
     {
         private const string Title = "更换游戏字体";
         private readonly string directory;
@@ -18,20 +18,12 @@ namespace FarSeer
         private readonly ListBox list = new ListBox { Width = 280, Height = 300, IntegralHeight = false };
         private readonly PictureBox preview = new PictureBox { Width = 520, Height = 210, BackColor = Color.Black, Margin = new Padding(3, 3, 3, 8) };
         private readonly Label current = new Label { AutoSize = true, Margin = new Padding(3, 3, 3, 8) };
-        private readonly Label hint = new Label { AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = Color.Gray };
-        private readonly Button use = MakeButton("使用这个字体"), restore = MakeButton("恢复原来的字体");
+        private readonly Label hint = new Label { AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = Ui.Soft };
+        private readonly FlatButton use = new FlatButton("使用这个字体", Look.Primary), restore = new FlatButton("恢复原来的字体");
 
-        public FontForm(string directory, Func<bool> gameRunning)
+        public FontForm(string directory, Func<bool> gameRunning) : base(Title)
         {
             this.directory = directory; this.gameRunning = gameRunning;
-            Text = Title;
-            Font = new Font("Microsoft YaHei UI", 9F);
-            AutoScaleDimensions = new SizeF(96F, 96F);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            StartPosition = FormStartPosition.CenterParent;
-            MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
-            AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
             // 黑体放最前：Windows 自带，行高和游戏原版一致。
             fonts = FontFile.Installed().Select(FontFile.Load).Where(f => f.Problem == null)
@@ -43,18 +35,10 @@ namespace FarSeer
             var top = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
             top.Controls.Add(list); top.Controls.Add(right);
 
-            var browse = MakeButton("选择字体文件");
-            var close = MakeButton("关闭");
-            close.DialogResult = DialogResult.OK;
-            var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0, 8, 0, 0) };
-            buttons.Controls.AddRange(new Control[] { browse, restore, use, close });
-
-            var root = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(12) };
-            root.Controls.Add(top);
-            root.Controls.Add(new Label { AutoSize = true, Margin = new Padding(3, 8, 3, 0),
-                Text = "下次启动游戏生效。列表里只有检查通过的字体，游戏打不开的已经隐藏。\n字体放在游戏目录新建的 t.mpq 里，原有文件不变；自带字体的地图仍显示自己的字体。" });
-            root.Controls.Add(buttons);
-            Controls.Add(root);
+            FlatButton browse = new FlatButton("选择字体文件"), close = CloseButton();
+            var note = new Label { AutoSize = true, ForeColor = Ui.Soft, Margin = new Padding(3, 8, 3, 0),
+                Text = "下次启动游戏生效。列表里只有检查通过的字体，游戏打不开的已经隐藏。\n字体放在游戏目录新建的 t.mpq 里，原有文件不变；自带字体的地图仍显示自己的字体。" };
+            Fill(new Control[] { top, note }, browse, restore, use, close);
             CancelButton = close;
 
             list.SelectedIndexChanged += delegate { ShowSelected(); };
@@ -68,7 +52,6 @@ namespace FarSeer
             ShowSelected();
         }
 
-        private static Button MakeButton(string text) { return new Button { Text = text, AutoSize = true, Padding = new Padding(6, 2, 6, 2) }; }
         private static bool IsRecommended(FontFile f) { return Path.GetFileName(f.Path).Equals("simhei.ttf", StringComparison.OrdinalIgnoreCase); }
         private static string Caption(FontFile f) { return f.Name + (IsRecommended(f) ? "（推荐）" : ""); }
 

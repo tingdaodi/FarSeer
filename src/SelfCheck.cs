@@ -63,15 +63,15 @@ namespace FarSeer
             else add(Level.Good, "键位设置", "没有冲突，已全部保存。");
 
             // 画面
-            if (!memory) add(Level.Info, "画面功能", "都没有勾选，不会读写游戏内存。");
-            else if (!s.GameRunning) add(Level.Info, "画面功能", "已勾选，用“启动游戏”进入后生效。");
+            if (!memory) add(Level.Info, "画面功能", "都没有打开，不会读写游戏内存。");
+            else if (!s.GameRunning) add(Level.Info, "画面功能", "已打开，用“启动游戏”进入后生效。");
             else if (s.ViewNeedsAdmin) add(Level.Bad, "画面功能", "游戏不是用“启动游戏”打开的。请点“以管理员身份重启”，游戏不用重开。");
             else if (s.View == Health.Good) add(Level.Good, "画面功能", s.ViewStatus + "。");
             else if (s.View == Health.Bad) add(Level.Bad, "画面功能", s.ViewStatus + "。");
             else add(Level.Info, "画面功能", "还没写入：请切到游戏里等两秒，再回来检查。");
 
             if (!s.Resolution.IsEmpty && ViewPatch.WideFactor(s.Resolution.Width, s.Resolution.Height) > 1 && !c.WideFix)
-                add(Level.Info, "画面比例", "游戏分辨率是宽屏（" + s.Resolution.Width + " × " + s.Resolution.Height + "），人物会被横向拉宽。介意的话可以勾选“宽屏修正”。");
+                add(Level.Info, "画面比例", "游戏分辨率是宽屏（" + s.Resolution.Width + " × " + s.Resolution.Height + "），人物会被横向拉宽。介意的话可以打开“宽屏修正”。");
 
             // 工具自己
             string problem = Writable(Path.GetDirectoryName(configPath));
@@ -88,7 +88,7 @@ namespace FarSeer
                 GameFont.State f = GameFont.Read(folder);
                 if (f.Foreign) add(Level.Info, "游戏字体", "游戏目录里有别的程序放的 t.mpq，本工具不会改动它，也不能更换字体。");
                 else if (f.Installed && GameFont.Loads(folder, key)) add(Level.Good, "游戏字体", "已换成“" + f.Name + "”。");
-                else if (f.Installed) add(Level.Warn, "游戏字体", "已换成“" + f.Name + "”，但让游戏加载它的文件或设置不见了。请在“更换字体”里重新选一次。");
+                else if (f.Installed) add(Level.Warn, "游戏字体", "已换成“" + f.Name + "”，但让游戏加载它的文件或设置不见了。请在“画面”页的“游戏字体”里重新选一次。");
             }
             catch (IOException ex) { add(Level.Warn, "游戏字体", "读取失败：" + ex.Message); }
             catch (UnauthorizedAccessException ex) { add(Level.Warn, "游戏字体", "读取失败：" + ex.Message); }
@@ -120,7 +120,7 @@ namespace FarSeer
         }
     }
 
-    internal sealed class CheckForm : Form
+    internal sealed class CheckForm : Dialog
     {
         private readonly Func<List<CheckItem>> run;
         private readonly Label summary = new Label { AutoSize = true, Margin = new Padding(3, 3, 3, 10) };
@@ -128,32 +128,15 @@ namespace FarSeer
         private List<CheckItem> list;
 
         /// <param name="copy">把自检结果复制出去，由主窗口附上诊断信息。</param>
-        public CheckForm(Func<List<CheckItem>> run, Action<string> copy)
+        public CheckForm(Func<List<CheckItem>> run, Action<string> copy) : base("一键自检")
         {
             this.run = run;
-            Text = "一键自检";
-            Font = new Font("Microsoft YaHei UI", 9F);
-            AutoScaleDimensions = new SizeF(96F, 96F);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            StartPosition = FormStartPosition.CenterParent;
-            MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
-            AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
             summary.Font = new Font(Font.FontFamily, 12F, FontStyle.Bold);
 
-            var again = new Button { Text = "重新检查", AutoSize = true, Padding = new Padding(6, 2, 6, 2) };
-            var all = new Button { Text = "复制结果", AutoSize = true, Padding = new Padding(6, 2, 6, 2) };
-            var close = new Button { Text = "关闭", AutoSize = true, Padding = new Padding(6, 2, 6, 2), DialogResult = DialogResult.OK };
-            again.Click += delegate { Check(); };
-            all.Click += delegate { copy(SelfCheck.Text(list)); };
-            var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0, 10, 0, 0) };
-            buttons.Controls.AddRange(new Control[] { all, again, close });
-
-            var root = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Padding = new Padding(14) };
-            root.Controls.Add(summary); root.Controls.Add(table); root.Controls.Add(buttons);
-            Controls.Add(root);
-            AcceptButton = close; CancelButton = close;
+            FlatButton again = new FlatButton("重新检查", Look.Plain, Check), all = new FlatButton("复制结果", Look.Plain, () => copy(SelfCheck.Text(list))), close = CloseButton();
             Check();
+            Fill(new Control[] { summary, new Card(Color.White, table) { Margin = new Padding(0) } }, all, again, close);
+            AcceptButton = close; CancelButton = close;
         }
 
         private void Check()
@@ -161,15 +144,15 @@ namespace FarSeer
             list = run();
             table.SuspendLayout();
             while (table.Controls.Count > 0) table.Controls[0].Dispose();
-            float scale = CurrentAutoScaleDimensions.Width / 96F; // 第一次在缩放之前，由窗口统一放大；之后要自己乘
-            int width = (int)(560 * (IsHandleCreated ? scale : 1));
+            Func<int, int> size = n => IsHandleCreated ? Ui.S(n) : n; // 第一次在缩放之前，由窗口统一放大；之后要自己乘
+            var gap = new Padding(size(3), size(4), size(3), size(4));
             for (int i = 0; i < list.Count; i++)
             {
                 CheckItem item = list[i];
-                Color color = new[] { Color.ForestGreen, Color.Gray, Color.DarkOrange, Color.Firebrick }[(int)item.Level];
-                table.Controls.Add(new Label { Text = item.Mark, AutoSize = true, ForeColor = color, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 4, 3, 4) }, 0, i);
-                table.Controls.Add(new Label { Text = item.Title, AutoSize = true, Margin = new Padding(3, 4, 12, 4) }, 1, i);
-                table.Controls.Add(new Label { Text = item.Detail, AutoSize = true, MaximumSize = new Size(width, 0), ForeColor = item.Level >= Level.Warn ? color : SystemColors.ControlText, Margin = new Padding(3, 4, 3, 4) }, 2, i);
+                Color color = new[] { Ui.Green, Ui.Soft, Ui.Orange, Ui.Red }[(int)item.Level];
+                table.Controls.Add(new Label { Text = item.Mark, AutoSize = true, ForeColor = color, Font = new Font(Font, FontStyle.Bold), Margin = gap }, 0, i);
+                table.Controls.Add(new Label { Text = item.Title, AutoSize = true, Margin = new Padding(gap.Left, gap.Top, size(12), gap.Bottom) }, 1, i);
+                table.Controls.Add(new Label { Text = item.Detail, AutoSize = true, MaximumSize = new Size(size(560), 0), ForeColor = item.Level >= Level.Warn ? color : Ui.Ink, Margin = gap }, 2, i);
             }
             table.ResumeLayout();
             summary.Text = SelfCheck.Summary(list);

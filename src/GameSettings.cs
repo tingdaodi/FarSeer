@@ -44,19 +44,13 @@ namespace FarSeer
         }
     }
 
-    internal sealed class ResolutionForm : Form
+    internal sealed class ResolutionForm : Dialog
     {
         private readonly ComboBox list = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
 
         /// <summary>original 为首次修改前的分辨率；Empty 表示还没改过。</summary>
-        public ResolutionForm(Size original, Func<bool> gameRunning, Action<Size> rememberOriginal)
+        public ResolutionForm(Size original, Func<bool> gameRunning, Action<Size> rememberOriginal) : base("游戏分辨率")
         {
-            Text = "游戏分辨率";
-            Font = new Font("Microsoft YaHei UI", 9F);
-            AutoScaleDimensions = new SizeF(96F, 96F); AutoScaleMode = AutoScaleMode.Dpi;
-            FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false;
-            StartPosition = FormStartPosition.CenterParent;
-            AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
             Size current = GameSettings.ReadResolution(GameSettings.VideoKey);
             var modes = GameSettings.SupportedResolutions();
@@ -64,15 +58,11 @@ namespace FarSeer
             foreach (Size s in modes) list.Items.Add(Show(s));
             list.SelectedIndex = Math.Max(0, modes.IndexOf(current));
 
-            var panel = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(12) };
-            panel.Controls.Add(new Label { AutoSize = true, Text = "当前设置：" + (current.IsEmpty ? "未找到" : Show(current))
-                + (original.IsEmpty ? "" : "\n修改前的原始设置：" + Show(original)) });
-            panel.Controls.Add(list);
-            panel.Controls.Add(new Label { AutoSize = true, Text = "下次启动游戏生效。\n宽屏下画面会被横向拉伸，\n可在主窗口“画面”一栏勾选“宽屏修正”。" });
-
-            var buttons = new FlowLayoutPanel { AutoSize = true };
-            var ok = new Button { Text = "写入", AutoSize = true };
-            var restore = new Button { Text = "还原", AutoSize = true, Enabled = !original.IsEmpty };
+            list.AccessibleName = "游戏分辨率"; list.Margin = new Padding(3, 8, 3, 8);
+            var now = new Label { AutoSize = true, Text = "当前设置：" + (current.IsEmpty ? "未找到" : Show(current))
+                + (original.IsEmpty ? "" : "\n修改前的原始设置：" + Show(original)) };
+            var note = new Label { AutoSize = true, ForeColor = Ui.Soft, Text = "下次启动游戏生效。\n宽屏下画面会被横向拉伸，可在主窗口“画面”页打开“宽屏修正”。" };
+            FlatButton ok = new FlatButton("保存", Look.Primary), restore = new FlatButton("恢复原来的分辨率") { Enabled = !original.IsEmpty }, cancel = CloseButton("取消");
             Action<Size> write = s =>
             {
                 if (gameRunning())
@@ -85,15 +75,14 @@ namespace FarSeer
                     if (original.IsEmpty && !current.IsEmpty) rememberOriginal(current);
                     GameSettings.WriteResolution(GameSettings.VideoKey, s);
                 }
-                catch (Exception ex) { MessageBox.Show(this, "写入失败：" + ex.Message, "游戏分辨率"); return; }
+                catch (Exception ex) { MessageBox.Show(this, "分辨率没有保存：" + ex.Message, "游戏分辨率"); return; }
                 DialogResult = DialogResult.OK;
             };
             ok.Enabled = modes.Count > 0;
             ok.Click += delegate { write(modes[list.SelectedIndex]); };
             restore.Click += delegate { write(original); };
-            buttons.Controls.AddRange(new Control[] { ok, restore });
-            panel.Controls.Add(buttons);
-            Controls.Add(panel);
+            Fill(new Control[] { now, list, note }, restore, ok, cancel);
+            AcceptButton = ok; CancelButton = cancel;
         }
 
         private static string Show(Size s) { return s.Width + " × " + s.Height; }

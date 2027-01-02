@@ -56,6 +56,10 @@ namespace FarSeer
         // 启动游戏用的程序路径；空表示未找到。
         public string GamePath { get; set; }
         public bool GameWindowed { get; set; }
+        // 键盘预览是否打开，以及上次拖到的位置（空表示放在主窗口旁边）。
+        public bool KeyboardOn { get; set; }
+        public int? KeyboardX { get; set; }
+        public int? KeyboardY { get; set; }
         public string AllyBarKey { get; set; }
         public string EnemyBarKey { get; set; }
         public bool HoldAllyBar { get; set; }
@@ -225,13 +229,13 @@ namespace FarSeer
             };
             for (int i = 0; i < 12; i++) check("技能栏·" + GridNames[i], Grid[i]);
             for (int i = 0; i < 6; i++) check("包裹栏·第" + (i + 1) + "格", Items[i]);
-            check("改键总开关", ToggleKey);
-            check("切换方案", NextProfileKey);
+            check("总开关", ToggleKey);
+            check("下一个方案", NextProfileKey);
             check("全图秘籍", CheatKey);
             check("友军血条", AllyBarKey);
             check("敌军血条", EnemyBarKey);
             foreach (var d in DirectKeys()) check("直达方案“" + d.Key + "”", d.Value);
-            if (string.IsNullOrWhiteSpace(ToggleKey)) errors.Add("改键总开关不能为空");
+            if (string.IsNullOrWhiteSpace(ToggleKey)) errors.Add("总开关不能为空");
             if (errors.Count == 0) CheckOtherProfiles(errors);
             return errors;
         }
