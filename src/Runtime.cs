@@ -396,8 +396,16 @@ namespace FarSeer
 
         private void SendLoop()
         {
-            foreach (var job in queue.GetConsumingEnumerable())
+            while (!queue.IsCompleted)
             {
+                // 刚点完的一小段时间里每隔两毫秒看一眼指针；有新的按键时立即处理，不用等。
+                bool settling = clock.ElapsedMilliseconds < Interlocked.Read(ref staleUntil);
+                Action job;
+                if (!queue.TryTake(out job, settling ? 2 : Timeout.Infinite))
+                {
+                    try { BringBack(); } catch (Exception ex) { Fail("放回指针", ex); }
+                    continue;
+                }
                 // 排队期间可能已切出游戏，此时绝不能向其它窗口发送输入。
                 if (!StillInGame()) { Note("跳过：游戏不在前台"); continue; }
                 try { job(); }
@@ -552,6 +560,7 @@ namespace FarSeer
             try
             {
                 Thread.Sleep(2); // 让开始屏蔽之前已在途中的手部移动先生效，再记下原位置
+                BringBack(); // 连着按键时，别把上一次被带偏的位置当成原位置
                 if (!StillInGame() || !CellPoint(cell, out target) || !Native.GetCursorPos(out old)) return false;
                 error = GameClick.At(gameWindow, target, old, Place, IsAt);
                 Note((error == null ? "点击第 " + cell + " 格" : "跳过：第 " + cell + " 格 " + error) + " 位置=" + target.X + "," + target.Y);
@@ -560,12 +569,19 @@ namespace FarSeer
             }
             finally { suppressMove = false; }
 
-            // 再确认一次：系统太忙时移动可能绕过钩子，指针仍会被带回格子旁边。
+            // 智能施法接着要用指针位置，先确认一次；之后由发送线程继续留意。
             Thread.Sleep(2);
-            Native.POINT now;
-            if (StillInGame() && Native.GetCursorPos(out now) && IsStale(now, target, old))
-                Note("指针被带回格子旁 " + now.X + "," + now.Y + "，再次放回" + (Place(old) ? "成功" : "失败"));
+            BringBack();
             return error == null;
+        }
+
+        /// <summary>系统太忙时移动可能绕过钩子，把刚放回的指针又带到格子旁边；发现就再放回去。只在发送线程调用。</summary>
+        private void BringBack()
+        {
+            Native.POINT now;
+            if (clock.ElapsedMilliseconds >= Interlocked.Read(ref staleUntil) || !StillInGame()) return;
+            if (!Native.GetCursorPos(out now) || !IsStale(now, clickedAt, cameFrom)) return;
+            Note("指针被带回格子旁 " + now.X + "," + now.Y + "，再次放回" + (Place(cameFrom) ? "成功" : "失败"));
         }
 
         /// <summary>p 明显是从格子 cell 出发的，而不是从指针原位置 old 出发的。</summary>
