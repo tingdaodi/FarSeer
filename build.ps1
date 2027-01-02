@@ -16,12 +16,12 @@ $common = @('/nologo', '/codepage:65001', '/utf8output', '/platform:anycpu', '/o
     "/win32icon:$PSScriptRoot\icons\Eye.ico")
 Get-ChildItem (Join-Path $PSScriptRoot 'icons') -Filter *.ico | ForEach-Object { $common += "/resource:$($_.FullName),FarSeer.icons.$($_.Name)" }
 
-& $csc @common /target:winexe "/out:$bin\FarSeer.exe" "$src\*.cs"
+& $csc @common /target:winexe "/out:$bin\FarSeer.exe" "/recurse:$src\*.cs"
 if ($LASTEXITCODE -ne 0) { throw '编译失败' }
 Write-Host "已生成 $bin\FarSeer.exe"
 
 if ($Test -or $E2E) {
-    $lib = Get-ChildItem $src -Filter *.cs | Where-Object Name -ne 'Program.cs' | ForEach-Object FullName
+    $lib = Get-ChildItem $src -Recurse -Filter *.cs | Where-Object Name -ne 'Program.cs' | ForEach-Object FullName
     & $csc @common /target:exe "/out:$bin\FarSeer.Tests.exe" $lib "$PSScriptRoot\tests\*.cs"
     if ($LASTEXITCODE -ne 0) { throw '测试编译失败' }
     $testArgs = @(); if ($E2E) { $testArgs += '--e2e' }
