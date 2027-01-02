@@ -1,7 +1,6 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Windows.Forms;
 
 namespace FarSeer
 {
@@ -36,28 +35,6 @@ namespace FarSeer
                 g.DrawImage(image, 0, 0, size, size);
             }
             return bmp;
-        }
-    }
-
-    /// <summary>选择图标。点一款立即生效。</summary>
-    internal sealed class IconForm : Dialog
-    {
-        public IconForm(string current, Func<string, bool> choose) : base("更换图标")
-        {
-            var all = new OptionCard[AppIcon.Names.Length];
-            for (int i = 0; i < all.Length; i++)
-            {
-                string name = AppIcon.Names[i];
-                Bitmap image = AppIcon.Draw(name, Ui.S(72));
-                all[i] = new OptionCard(AppIcon.Titles[i], "", image) { Checked = name == AppIcon.Valid(current) };
-                all[i].Click += delegate { if (!choose(name)) Close(); };
-                all[i].Disposed += delegate { image.Dispose(); };
-            }
-            Label note = Blocks.Words("点一款立即生效，窗口、任务栏和托盘会一起更换。\nFarSeer.exe 文件和快捷方式的图标不变。", Ui.Soft);
-            FlatButton close = CloseButton();
-            Fill(new Control[] { Blocks.Line(Space.Near, all), note }, new FlatButton[0], close);
-            AcceptButton = close; CancelButton = close;
-            ActiveControl = Array.Find(all, b => b.Checked); // 没选中的一得到焦点就会被选中
         }
     }
 }

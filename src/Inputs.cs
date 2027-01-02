@@ -213,7 +213,9 @@ namespace FarSeer
     /// <summary>可以点选的方块，同一个父控件里只能选一个。有图时图在上、文字居中，否则是标题和一行说明。</summary>
     internal sealed class OptionCard : RadioButton
     {
-        private readonly string detail; private bool over;
+        private readonly string detail; private bool over, slim;
+        /// <summary>只有标题的小按钮，用在一行几个的短选项上。</summary>
+        public bool Slim { get { return slim; } set { slim = value; if (slim) Size = new Size(52, Sizes.Control); } }
 
         public OptionCard(string title, string detail, Image image = null)
         {
@@ -235,6 +237,7 @@ namespace FarSeer
                 g.DrawImage(Image, (Width - Image.Width) / 2, Ui.S(Space.Group), Image.Width, Image.Height);
                 Ui.Text(g, Text, Fonts.Get(Fonts.Body, Checked), new Rectangle(0, Height - h - Ui.S(Space.Near), Width, h), Ui.Ink, TextFormatFlags.HorizontalCenter);
             }
+            else if (slim) Ui.Text(g, Text, Fonts.Get(Fonts.Body, Checked), ClientRectangle, Enabled ? Ui.Ink : Ui.Off, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             else
             {
                 Font title = Fonts.Get(Fonts.Row, true);

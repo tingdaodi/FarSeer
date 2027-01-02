@@ -494,7 +494,7 @@ namespace FarSeer
         protected override bool ShowWithoutActivation { get { return Pinned; } }
         protected override CreateParams CreateParams
         {
-            get { CreateParams p = base.CreateParams; p.ExStyle |= 0x80 | (Pinned ? 0x08000000 : 0); if (!Ring) p.ClassStyle |= 0x20000; return p; } // TOOLWINDOW（不进 Alt+Tab）、NOACTIVATE、DROPSHADOW（系统的阴影是方的，圆形不用）
+            get { CreateParams p = base.CreateParams; p.ExStyle |= 0x88 | (Pinned ? 0x08000000 : 0); if (!Ring) p.ClassStyle |= 0x20000; return p; } // TOPMOST（显示时不激活的窗口，WinForms 不会应用 TopMost，要自己加，否则会被别的窗口挡住）、TOOLWINDOW（不进 Alt+Tab）、NOACTIVATE、DROPSHADOW（系统的阴影是方的，圆形不用）
         }
 
         protected override void WndProc(ref Message m)
@@ -575,10 +575,10 @@ namespace FarSeer
         }
 
         /// <summary>风格预览图：改键已开启、游戏运行中的样子。</summary>
-        internal static Bitmap Sample(string style)
+        internal static Bitmap Sample(string style, string size = MiniSize.Medium)
         {
             var s = new PanelState { Mood = Mood.On, On = true, Free = true, Running = true, View = Health.Good, Title = "改键已开启", Hint = "按 Home 暂停", Key = "Home", Active = "默认", Profiles = new[] { "默认", "方案二", "方案三" }.Select(n => new KeyValuePair<string, string>(n, "")).ToList() };
-            using (var f = new MiniForm(style, MiniSize.Medium, false, () => s, new MiniActions { Pin = () => { } })) return f.Picture();
+            using (var f = new MiniForm(style, size, false, () => s, new MiniActions { Pin = () => { } })) return f.Picture();
         }
 
         private static bool Animated() { bool on = true; return SystemInformation.TerminalServerSession || !SystemParametersInfo(0x1042, 0, ref on, 0) ? !SystemInformation.TerminalServerSession : on; } // SPI_GETCLIENTAREAANIMATION
@@ -729,50 +729,6 @@ namespace FarSeer
                 p.AddEllipse(r);
                 using (var b = new PathGradientBrush(p) { CenterColor = center, SurroundColors = new[] { edge } }) g.FillPath(b, p);
             }
-        }
-    }
-
-    /// <summary>选择小窗口的风格和大小。点一款立即生效。</summary>
-    internal sealed class MiniStyleForm : Dialog
-    {
-        public MiniStyleForm(string current, string size, Func<string, bool> choose, Func<string, bool> resize) : base("小窗口外观")
-        {
-            var all = new OptionCard[MiniStyle.Names.Length];
-            for (int i = 0; i < all.Length; i++)
-            {
-                string name = MiniStyle.Names[i];
-                Bitmap image = Shrink(MiniForm.Sample(name), Ui.S(200), Ui.S(104));
-                all[i] = new OptionCard(MiniStyle.Titles[i] + "：" + MiniStyle.Hints[i], "", image) { Size = new Size(224, 156), Checked = name == MiniStyle.Valid(current) };
-                all[i].Click += delegate { if (!choose(name)) Close(); };
-                all[i].Disposed += delegate { image.Dispose(); };
-            }
-            var sizes = new List<Control>();
-            foreach (string s in MiniSize.Names)
-            {
-                string name = s;
-                var card = new OptionCard(MiniSize.Title(name), MiniSize.Fits(name) ? Math.Round(MiniSize.Zoom(name) * 100) + "%" : "现在的屏幕上看不清") { Checked = name == MiniSize.Valid(size), Enabled = MiniSize.Fits(name) };
-                card.Click += delegate { if (!resize(name)) Close(); };
-                sizes.Add(card);
-            }
-            Label note = Blocks.Words("点一款立即生效。在小窗口上点右键也能换。" + (Ui.HighContrast ? "\n高对比度模式下，小窗口统一用系统颜色的简单样式。" : ""), Ui.Soft);
-            FlatButton close = CloseButton();
-            Fill(new Control[] { Blocks.Grid(2, Space.Near, all), Blocks.Stack(Space.Near, Blocks.Words("大小", null, Fonts.Title, true), Blocks.Grid(3, Space.Near, sizes.ToArray())), note }, new FlatButton[0], close);
-            AcceptButton = close; CancelButton = close;
-            ActiveControl = Array.Find(all, b => b.Checked); // 没选中的一得到焦点就会被选中
-        }
-
-        /// <summary>缩小到放得下，在 w×h 的透明底上居中。</summary>
-        private static Bitmap Shrink(Bitmap from, int w, int h)
-        {
-            var to = new Bitmap(w, h);
-            float k = Math.Min(1, Math.Min((float)w / from.Width, (float)h / from.Height));
-            using (from)
-            using (Graphics g = Graphics.FromImage(to))
-            {
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.DrawImage(from, (w - from.Width * k) / 2, (h - from.Height * k) / 2, from.Width * k, from.Height * k);
-            }
-            return to;
         }
     }
 }

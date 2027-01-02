@@ -127,7 +127,7 @@ namespace FarSeer
             With((form, runtime, path) =>
             {
                 Func<string, FlatButton> nav = name => All(form).OfType<FlatButton>().Single(b => b.Look == Look.Nav && b.Text == name);
-                eq("键位,画面,功能,工具", string.Join(",", All(form).OfType<FlatButton>().Where(b => b.Look == Look.Nav).Select(b => b.Text)), "pages");
+                eq("键位,画面,功能,外观,工具", string.Join(",", All(form).OfType<FlatButton>().Where(b => b.Look == Look.Nav).Select(b => b.Text)), "pages");
                 Size size = form.Size;
                 for (int i = 0; i < form.Pages.Count; i++)
                 {
@@ -141,18 +141,37 @@ namespace FarSeer
                     eq(size, form.Size, "window keeps its size on " + name);
                 }
                 eq(false, form.Dirty, "turning pages changes nothing");
-                Styled(eq, form); // 包括四页
+                FlatButton admin = All(form).OfType<FlatButton>().First(b => b.Text == "以管理员身份重启"); admin.Visible = true;
+                MiniCard card = All(form).OfType<MiniCard>().Single(); Func<Control, int> top = c => form.PointToClient(c.PointToScreen(Point.Empty)).Y;
+                eq(true, top(card) >= top(nav("工具")) + nav("工具").Height && top(admin) + admin.Height <= form.ClientSize.Height, "side still fits with the restart button: " + top(card) + " " + (top(nav("工具")) + nav("工具").Height));
+                admin.Visible = false;
+                Styled(eq, form); // 包括五页
                 foreach (Control p in form.Pages) eq(true, All(p).OfType<FlatButton>().Count(b => b.Look == Look.Primary) <= 1, "at most one main action per page");
                 eq("分辨率,游戏字体", string.Join(",", All(form.Pages[1]).OfType<Tile>().Select(x => x.Text)), "current values shown on the picture page");
                 eq(true, All(form.Pages[1]).OfType<Tile>().All(x => x.Value.Length > 0 && x.Detail.Length > 0), "tiles are filled in");
 
-                Tile[] looks = All(form.Pages[3]).OfType<Tile>().ToArray();
-                eq("先知之眼,先知之眼," + AppInfo.Version, string.Join(",", looks.Select(x => x.Value)), "current icon and mini style shown on the tools page");
-                form.ChooseMiniStyle("Ring"); eq("星环", looks[1].Value, "shown style follows"); form.ChooseMiniStyle("Eye");
+                // “外观”页：标出现在用的，点了立即生效，不算未保存的修改；别处改了也跟着变。
+                LookPage looks = form.Looks; form.ShowPage(3); Application.DoEvents();
+                Func<string> chosen = () => string.Join(",", new[] { looks.Styles, looks.Scales, looks.Icons }.Select(g => string.Join("+", g.Where(x => x.Checked).Select(x => x.Text)))) + "," + looks.Keep.Checked + "," + All(form).OfType<MiniCard>().Single().Style;
+                eq("先知之眼,中,先知之眼,True,Eye", chosen(), "current looks marked");
+                looks.Styles[3].PerformClick(); looks.Scales[2].PerformClick(); looks.Icons[1].PerformClick(); looks.Keep.AccessibilityObject.DoDefaultAction();
+                eq("星环,大,灵狼,False,Ring", chosen(), "chosen looks marked");
+                eq("Ring,Large,Wolf,False,False", Saved(path).MiniStyle + "," + Saved(path).MiniSize + "," + Saved(path).Icon + "," + Saved(path).MiniKeep + "," + form.Dirty, "looks saved at once");
+                form.ChooseMiniStyle("Bar"); eq("光条,大,灵狼,False,Bar", chosen(), "page follows changes made elsewhere");
+                foreach (string style in MiniStyle.Names)
+                {
+                    form.ChooseMiniStyle(style);
+                    int[] wide = MiniSize.Names.Where(MiniSize.Fits).Select(n => { form.ChooseMiniSize(n); return looks.Stage.Prepare(); }).ToArray();
+                    eq(true, wide.Zip(wide.Skip(1), (a, b) => b > a * 1.1).All(x => x) && wide.Last() <= looks.Stage.Width, "preview shows the size: " + style + " " + string.Join(",", wide));
+                }
+                form.ChooseMiniStyle("Eye"); form.ChooseMiniSize("Medium"); looks.Icons[0].PerformClick(); looks.Keep.AccessibilityObject.DoDefaultAction();
+                eq("先知之眼,中,先知之眼,True,Eye", chosen(), "looks restored");
+                All(form).OfType<MiniCard>().Single().PerformClick(); eq("False,True", form.Visible + "," + form.Mini.Pinned, "the card switches to the mini window");
+                form.Mini.Close(); form.Show();
 
                 var save = Find<FlatButton>(form, "保存并应用"); var sound = Find<CheckBox>(form, "切换时播放提示音");
-                form.ShowPage(3); eq(false, save.Visible, "nothing to save on the tools page");
-                sound.Checked = !sound.Checked; form.ShowPage(3); eq(true, save.Visible, "save stays while there are unsaved edits");
+                foreach (int n in new[] { 3, 4 }) { form.ShowPage(n); eq(false, save.Visible, "nothing to save on page " + n); }
+                sound.Checked = !sound.Checked; form.ShowPage(4); eq(true, save.Visible, "save stays while there are unsaved edits");
                 sound.Checked = !sound.Checked; form.ShowPage(2); eq(true, save.Visible, "save back on other pages");
 
                 var launch = All(form).OfType<FlatButton>().Single(b => b.Look == Look.Launch); Size size0 = launch.Size;
@@ -346,6 +365,7 @@ namespace FarSeer
                 Styled(eq, form.Mini);
                 eq(false, form.Mini.Controls.OfType<MiniButton>().Any(b => b.TabStop), "pinned buttons never take the focus");
                 eq("3,True", SendMessage(form.Mini.Handle, 0x21, form.Mini.Handle, (IntPtr)0x02010001) + "," + ((GetWindowLong(form.Mini.Handle, -20) & 0x08000000) != 0), "clicking the pinned window does not activate it");
+                Func<bool> front = () => (GetWindowLong(form.Mini.Handle, -20) & 8) != 0; eq(true, front(), "mini window stays above other windows");
 
                 named("下一个方案").AccessibilityObject.DoDefaultAction(); eq(first + "," + first, runtime.Engine.Config.ActiveProfile + "," + named("方案：").Text, "next profile from the mini window");
                 named("上一个方案").AccessibilityObject.DoDefaultAction(); eq("乙", runtime.Engine.Config.ActiveProfile, "previous profile from the mini window");
@@ -372,6 +392,7 @@ namespace FarSeer
                         form.ChooseMiniStyle(style); form.ChooseMiniSize(zoom);
                         string real = MiniSize.Valid(zoom);
                         eq(real + "," + zoom + ",True," + corner, same.SizeName + "," + Saved(path).MiniSize + "," + (same == form.Mini) + "," + new Point(same.Right, same.Bottom), "size changed in place: " + style + " " + zoom);
+                        eq(true, front(), "still above other windows: " + style + " " + zoom);
                         eq(Ui.S(style == "Ring" ? 232 : 320, MiniSize.Zoom(real)), same.Width, "whole window scaled: " + style + " " + zoom);
                         if (style == "Ring") eq("True,False", same.Region.IsVisible(new Point(same.Width / 2, same.Height - 4)) + "," + same.Region.IsVisible(new Point(2, 2)), "still round: " + zoom);
                         eq(MiniStyle.Names.Length + 1, same.Choices.Items.Cast<ToolStripItem>().ToList().FindIndex(i => i.Text.StartsWith("大小：")), "sizes listed after the styles");
@@ -386,7 +407,7 @@ namespace FarSeer
                 form.AskSave = () => DialogResult.No;
 
                 Point at = form.Mini.Location;
-                form.PinMini(false); eq("False,False," + at, form.Mini.Pinned + "," + Saved(path).MiniPinned + "," + form.Mini.Location, "unpinned in place");
+                form.PinMini(false); eq("False,False," + at, form.Mini.Pinned + "," + Saved(path).MiniPinned + "," + form.Mini.Location, "unpinned in place"); eq(true, front(), "unpinned window is above others too");
                 eq(true, form.Mini.Controls.OfType<MiniButton>().All(b => b.TabStop), "keyboard works while not pinned");
                 form.PinMini(true); eq("True,True," + at, form.Mini.Pinned + "," + Saved(path).MiniPinned + "," + form.Mini.Location, "pinned in place");
                 form.Hide(); named("打开主窗口").AccessibilityObject.DoDefaultAction();
@@ -481,7 +502,7 @@ namespace FarSeer
             try
             {
                 TextField field; Check copy;
-                foreach (Dialog d in new[] { new AboutForm("Eye"), new IconForm("Eye", n => true), new MiniStyleForm("Ring", "Large", n => true, n => true), new FontForm(dir, () => false), new ResolutionForm(new Size(1024, 768), () => false, s => { }),
+                foreach (Dialog d in new[] { new AboutForm("Eye"), new FontForm(dir, () => false), new ResolutionForm(new Size(1024, 768), () => false, s => { }),
                     new ResolutionForm(Size.Empty, () => true, s => { }), MainForm.NameDialog("新建方案", "", true, "甲", out field, out copy), MainForm.NameDialog("改名", "甲", false, "甲", out field, out copy),
                     Dialog.Message("消息", new string('长', 200), true, Dialog.CloseButton("取消"), new FlatButton("保存", Look.Primary)) })
                     using (d)
