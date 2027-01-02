@@ -205,7 +205,9 @@ namespace FarSeer
                 Size full = form.Size;
                 form.FitTo(new Rectangle(0, 0, 4000, full.Height - 200));
                 eq("True,True", (form.Height <= full.Height - 200) + "," + form.VerticalScroll.Visible, "scrolls on a small screen");
-                eq(false, form.HorizontalScroll.Visible, "no sideways scrolling");
+                int need = full.Width + SystemInformation.VerticalScrollBarWidth, most = SystemInformation.MaxWindowTrackSize.Width; // 系统不让窗口比屏幕宽
+                if (need > most) Console.WriteLine("SKIP 横向滚动条：屏幕放不下整个窗口，需要 " + need + "，最多 " + most);
+                else eq(false, form.HorizontalScroll.Visible, "no sideways scrolling");
                 form.FitTo(new Rectangle(0, 0, 4000, 4000));
                 eq(full, form.Size, "full size again on a large screen");
             });
