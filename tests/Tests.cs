@@ -347,7 +347,22 @@ namespace FarSeer
             Eq("True,True,False", bp.InCode(at + 0xD8349) + "," + bp.InCode(at + 0xE11E5) + "," + bp.InCode(at + 0xE11E6), "font code range");
             byte[] big1 = (byte[])big.Data.Clone(); bp.Apply(2000, 1.5f, true, true); bp.Apply(1650, 1); Eq(true, big.Data.SequenceEqual(big1), "restore keeps the enlarged cache consistent");
             big.Data[0xDDD19] = 8; Eq("rejected", Rejected(() => bp.Apply(2000, 1)), "half enlarged rejected");
-            Eq("False,False", new ViewPatch(b, at).CanEnlarge + "," + new ViewPatch(b, at).Enlarge(), "1.24e not supported yet");
+            Eq("rejected", Rejected(() => new ViewPatch(b, at).Enlarge()), "1.24e without the font code rejected"); Eq(true, b.Data.SequenceEqual(b0), "1.24e rejected: nothing changed");
+            var old = Image(at, 0x4B88323B, 0xBD4000, new[] { 0x9485BC }, 0x7B6EFE, "D8 4C 24 10 D9 5C 24 10 D9 44 24 10", 0x7B6F68);
+            foreach (int r in new[] { 0x3B1552, 0x3BBD20, 0x3BBD50, 0x7C2544 }) Array.Copy(b0, r, old.Data, r, 128);
+            old.Put(0x7C3C60, "BA 00 01 00 00"); old.Put(0x7BD3B1, "B8 FF 00 00 00"); old.Put(0x7BC19C, "CC CC CC CC"); old.Put(0x7BC0F9, "DD 05 88 3A 95 10"); old.Put(0x7BC136, "D9 05 D4 2F AC 10");
+            old.Put(0x7C53DC, "B8 00 01 00 00"); old.Put(0x7C5403, "C7 04 10 00 01 00 00"); old.Put(0x7BC2E2, "C1 E7 08"); old.Put(0x7C24C8, "C1 E6 08");
+            foreach (int r in new[] { 0x7BC23F, 0x7BC2A6, 0x7BC3BE, 0x7BC45F }) old.Put(r, "C1 E0 08");
+            foreach (int r in new[] { 0x7BC31F, 0x7BC40C, 0x7BC53B }) old.Put(r, "C1 E1 08");
+            old.Put(0x7BC510, "81 44 24 20 00 01 00 00"); old.Put(0x7BC578, "81 C5 00 04 00 00"); old.Put(0x7C2482, "C7 00 00 04 00 00"); old.Put(0x7BC7AE, "68 00 01 00 00 68 00 01 00 00");
+            var op = new ViewPatch(old, at); BitConverter.GetBytes(0x1234560).CopyTo(old.Data, 0xAC2ADC);
+            Eq("True,False,False", op.CanEnlarge + "," + op.Enlarge() + "," + op.Enlarged, "1.24e too late once a font exists"); Eq(0, old.Writes, "1.24e too late writes nothing");
+            BitConverter.GetBytes(unchecked((int)0x90000000)).CopyTo(old.Data, 0xAC2ADC);
+            old.Data[0x7BC7B0] ^= 1; Eq("rejected", Rejected(() => op.Enlarge()), "1.24e odd font code rejected"); Eq(0, old.Writes, "1.24e odd font code: nothing written"); old.Data[0x7BC7B0] ^= 1;
+            Eq("True,True", op.Enlarge() + "," + op.Enlarged, "1.24e font cache enlarged");
+            Eq("D9-05-D4-2F-AC-10 D9-05-9C-C1-7B-10", Bytes(old, 0x7BC0F9, 6) + " " + Bytes(old, 0x7BC136, 6), "1.24e addresses follow module"); Eq(1 / 1024f, BitConverter.ToSingle(old.Data, 0x7BC19C), "1.24e half pixel");
+            byte[] old1 = (byte[])old.Data.Clone(); op.Apply(2000, 1.5f, true, true); op.Apply(1650, 1); Eq(true, old.Data.SequenceEqual(old1), "1.24e restore keeps the enlarged cache consistent");
+            old.Data[0x7BC2A8] = 8; Eq("rejected", Rejected(() => op.Apply(2000, 1)), "1.24e half enlarged rejected");
 
             w = a.Writes;
             a.Data[0xE09D0] ^= 1; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(1650, 1, false, true)), "odd text code rejected"); a.Data[0xE09D0] ^= 1;

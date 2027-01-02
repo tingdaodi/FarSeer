@@ -38,7 +38,7 @@ namespace FarSeer
             public uint Code, Constant;   // 投影矩阵函数里的一段；函数后面未使用的对齐空位
             public Swap[] Reveal;         // 开全图要替换的几处
             public Swap Text;             // 把字画进缓存贴图的一段
-            public Swap[] Large;          // 把缓存贴图从 256 扩大到 512 要替换的几处；null 表示还不支持
+            public Swap[] Large;          // 把缓存贴图从 256 扩大到 512 要替换的几处
             public uint Fonts;            // 游戏的字体列表：大于 0 表示已经创建过字体
             public byte[] Original;       // Code 处的原始指令
             public byte[] Before, After;  // 新指令 = Before + 常数地址 + After，与原指令等长
@@ -114,6 +114,33 @@ namespace FarSeer
             new Swap(0xE11DC, "6800010000 6800010000", "6800020000 6800020000")  // 上传贴图的范围
         };
 
+        private static readonly Swap[] Large124 =
+        {
+            new Swap(0x7C3C60, "BA00010000", "BA00020000"),                      // 创建贴图的边长
+            new Swap(0x7BD3B1, "B8FF000000", "B8FF010000"),                      // 一行最右边的像素
+            new Swap(0x7BC19C, "CCCCCCCC", "0000803A"),                          // 函数后面的对齐空位，放 1/1024
+            new Swap(0x7BC0F9, "DD05883A9500", "D905D42FAC00", 2),               // 像素换算成贴图坐标：1/256 → 1/512
+            new Swap(0x7BC136, "D905D42FAC00", "D9059CC17B00", 2),               // 半个像素：1/512 → 1/1024
+            new Swap(0x7C53DC, "B800010000", "B800020000"),                      // 贴图高度，用来算行数
+            new Swap(0x7C5403, "C7041000010000", "C7041000020000"),              // 每行可用宽度
+            // 描边：按行列找像素，行宽加倍
+            new Swap(0x7BC23F, "C1E008", "C1E009"),
+            new Swap(0x7BC2A6, "C1E008", "C1E009"),
+            new Swap(0x7BC2E2, "C1E708", "C1E709"),
+            new Swap(0x7BC31F, "C1E108", "C1E109"),
+            new Swap(0x7BC3BE, "C1E008", "C1E009"),
+            new Swap(0x7BC40C, "C1E108", "C1E109"),
+            new Swap(0x7BC45F, "C1E008", "C1E009"),
+            new Swap(0x7BC510, "8144242000010000", "8144242000020000"),
+            new Swap(0x7BC53B, "C1E108", "C1E109"),
+            new Swap(0x7BC578, "81C500040000", "81C500080000"),
+            // 画字：每行字节数和行宽
+            new Swap(0x7C2482, "C70000040000", "C70000080000"),
+            new Swap(0x7C24C8, "C1E608", "C1E609"),
+            new Swap(0x7C2544, Draw124, Clean124.Replace("81C700040000", "81C700080000").Replace("81C6000400004A", "81C6000800004A").Replace("C1E00A", "C1E00B")),
+            new Swap(0x7BC7AE, "6800010000 6800010000", "6800020000 6800020000") // 上传贴图的范围
+        };
+
         private static readonly Version[] Versions =
         {
             new Version
@@ -137,6 +164,7 @@ namespace FarSeer
                 Code = 0x7B6EFE, Constant = 0x7B6F68,
                 Reveal = new[] { new Swap(0x3B1552, AskVisibility, AlwaysVisible), new Swap(0x3BBD20, Ask124, Zero124), new Swap(0x3BBD50, Ask124, Zero124) },
                 Text = new Swap(0x7C2544, Draw124, Clean124),
+                Large = Large124, Fonts = 0xAC2ADC,
                 Original = Hex("D84C2410 D95C2410 D9442410"),
                 // 原来的“存回再读出”只是取整到单精度，换成乘常数
                 Before = Hex("D84C2410 D80D"),
