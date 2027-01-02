@@ -225,32 +225,32 @@
 
 | 文件 | 内容 |
 |---|---|
-| `src/Engine.cs` | 改键决策逻辑，不接触系统 |
-| `src/Runtime.cs` | 钩子、模拟输入、血条、鼠标锁定 |
-| `src/GameClick.cs` | 点击技能格，画面里的指针不跳动 |
-| `src/GameMemory.cs` | 视野高度、宽屏修正、开全图、修复文字重叠，唯一读写游戏内存的地方 |
-| `src/Launcher.cs` | 查找并启动游戏 |
-| `src/GameSettings.cs` | 游戏分辨率 |
-| `src/Config.cs`、`src/KeyCombo.cs` | 配置和按键解析 |
-| `src/MainForm.cs`、`src/Program.cs` | 主窗口、托盘菜单和程序入口 |
-| `src/Theme.cs` | 界面的颜色、字号、间距和尺寸，只在这里定义 |
-| `src/Ui.cs` | 共用的画法，以及按钮和按键格子 |
-| `src/Inputs.cs` | 下拉框、数字框、输入框、勾选框、列表和菜单 |
-| `src/Blocks.cs` | 排版用的卡片、设置行和小卡片 |
-| `src/Dialog.cs` | 弹窗和提示窗口的公共样式 |
-| `src/Keyboard.cs` | 键盘预览，以及每个按键用在哪里 |
-| `src/MiniForm.cs` | 小窗口和它的几种风格 |
-| `src/FontFile.cs` | 检查字体文件，判断游戏能不能用 |
-| `src/GameFont.cs` | 更换和恢复字体，唯一写游戏目录的地方 |
-| `src/FontForm.cs` | 更换字体的窗口 |
-| `src/LookPage.cs` | “外观”页和左下角的小窗口卡片 |
-| `src/AppIcon.cs` | 内置图标 |
-| `src/About.cs` | 版本号和“关于”窗口 |
-| `src/Report.cs` | “诊断信息”的内容 |
-| `src/SelfCheck.cs` | 一键自检的检查项目和窗口 |
-| `src/Safety.cs` | 意外错误的记录和善后，只允许运行一个实例 |
+| `src/Core/Engine.cs` | 改键决策逻辑，不接触系统 |
+| `src/Input/Runtime.cs` | 钩子、模拟输入、血条、鼠标锁定 |
+| `src/Input/GameClick.cs` | 点击技能格，画面里的指针不跳动 |
+| `src/Game/GameMemory.cs` | 视野高度、宽屏修正、开全图、修复文字重叠，唯一读写游戏内存的地方 |
+| `src/Game/Launcher.cs` | 查找并启动游戏 |
+| `src/Game/GameSettings.cs` | 游戏分辨率 |
+| `src/Core/Config.cs`、`src/Core/KeyCombo.cs` | 配置和按键解析 |
+| `src/UI/MainForm.cs`、`src/Program.cs` | 主窗口、托盘菜单和程序入口 |
+| `src/UI/Controls/Theme.cs` | 界面的颜色、字号、间距和尺寸，只在这里定义 |
+| `src/UI/Controls/Ui.cs` | 共用的画法，以及按钮和按键格子 |
+| `src/UI/Controls/Inputs.cs` | 下拉框、数字框、输入框、勾选框、列表和菜单 |
+| `src/UI/Controls/Blocks.cs` | 排版用的卡片、设置行和小卡片 |
+| `src/UI/Controls/Dialog.cs` | 弹窗和提示窗口的公共样式 |
+| `src/UI/Keyboard.cs` | 键盘预览，以及每个按键用在哪里 |
+| `src/UI/MiniForm.cs` | 小窗口和它的几种风格 |
+| `src/Game/FontFile.cs` | 检查字体文件，判断游戏能不能用 |
+| `src/Game/GameFont.cs` | 更换和恢复字体，唯一写游戏目录的地方 |
+| `src/UI/FontForm.cs` | 更换字体的窗口 |
+| `src/UI/LookPage.cs` | “外观”页和左下角的小窗口卡片 |
+| `src/UI/AppIcon.cs` | 内置图标 |
+| `src/UI/About.cs` | 版本号和“关于”窗口 |
+| `src/Diagnostics/Report.cs` | “诊断信息”的内容 |
+| `src/Diagnostics/SelfCheck.cs` | 一键自检的检查项目和窗口 |
+| `src/Platform/Safety.cs` | 意外错误的记录和善后，只允许运行一个实例 |
 | `icons/` | 图标文件，以及生成它们的脚本 `make-icons.ps1` |
-| `src/Native.cs` | 共用的系统 API 声明 |
+| `src/Platform/Native.cs` | 共用的系统 API 声明 |
 | `tests/` | 单元测试和端到端测试 |
 | `.github/workflows/build.yml` | 在 GitHub 上自动编译和测试 |
 
@@ -262,7 +262,7 @@
 
 **修复文字重叠**：把“字形写进缓存贴图”的那段循环换成等长的写法，先清空整个格子，再写笔画。1.27a 在 `0xE09C9`，共 126 字节；1.24e 在 `0x7C2544`，共 128 字节。
 
-另外还会扩大缓存贴图：在 `Game.dll` 加载后、游戏创建第一个字体前，等长替换与贴图边长有关的数值和指令，1.27a 有 20 处，1.24e 有 21 处（见 `src/GameMemory.cs` 的 `Large127` 和 `Large124`）。如果字体已经创建，就一处都不改。
+另外还会扩大缓存贴图：在 `Game.dll` 加载后、游戏创建第一个字体前，等长替换与贴图边长有关的数值和指令，1.27a 有 20 处，1.24e 有 21 处（见 `src/Game/GameMemory.cs` 的 `Large127` 和 `Large124`）。如果字体已经创建，就一处都不改。
 
 **更换字体**：游戏启动时如果能打开名为 `(teen)` 的文件，就会再加载 `t.mpq`，而且优先级高于自带的资源包。工具生成一个只含 `Fonts\dfst-m3u.ttf` 的 `t.mpq`，这样不用改原有的资源包。`Allow Local Files` 设为 1，游戏才会读取目录里的 `(teen)`。
 
