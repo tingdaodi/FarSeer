@@ -97,6 +97,29 @@ namespace FarSeer
             }
         }
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr h, int how);
+
+        /// <summary>游戏最小化后系统仍说它在前台：不能算在游戏里。窗口放在屏幕外，不抢焦点。</summary>
+        private static void Minimized(Action<object, object, string> eq)
+        {
+            var window = new NativeWindow();
+            window.CreateHandle(new CreateParams { Caption = "FarSeer test", Style = 0x00CF0000, X = -5000, Y = -5000, Width = 400, Height = 300 });
+            try
+            {
+                Config c = Normal(); c.StartPaused = false; c.ProcessNames = new[] { Process.GetCurrentProcess().ProcessName };
+                using (var rt = new Runtime(c) { Foreground = () => window.Handle })
+                {
+                    var refresh = typeof(Runtime).GetMethod("RefreshActive", BindingFlags.NonPublic | BindingFlags.Instance);
+                    var seen = new System.Collections.Generic.List<bool>();
+                    foreach (int how in new[] { 4, 7, 4 }) { ShowWindow(window.Handle, how); refresh.Invoke(rt, null); seen.Add(rt.GameActive); } // 显示、最小化、再显示，都不激活
+                    eq("True,False,True", string.Join(",", seen), "minimized game is not in front");
+                    eq(true, rt.Engine.On && rt.GameWindow == window.Handle, "remap state and game window kept");
+                }
+            }
+            finally { window.DestroyHandle(); }
+        }
+
         /// <summary>执行期间把错误记录写到临时文件，返回写下的内容。</summary>
         private static string Quiet(Action body)
         {
@@ -108,6 +131,7 @@ namespace FarSeer
 
         public static void Run(Action<object, object, string> eq)
         {
+            Minimized(eq);
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             string log = Quiet(() =>
             {

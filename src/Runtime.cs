@@ -41,6 +41,8 @@ namespace FarSeer
 
         private IntPtr lastForeground, gameWindow, lastGame;
         private volatile bool active, suppressMove, gameElevated;
+        private bool lastMinimized;
+        internal Func<IntPtr> Foreground = Native.GetForegroundWindow; // 测试时替换
         private bool allyHeld, enemyHeld, clipped;
         private bool rehook, pausedWarned, toggleWasDown;
         private bool awaitingToggleUp; // 代为切换时总开关还按着，等它松开
@@ -193,13 +195,15 @@ namespace FarSeer
 
         private void RefreshActive()
         {
-            IntPtr fg = Native.GetForegroundWindow();
-            if (fg == lastForeground) return;
-            lastForeground = fg;
+            IntPtr fg = Foreground();
+            // 全屏游戏最小化后，几秒内系统仍可能把它当作前台。此时人已经离开游戏，不能再拦按键。
+            bool minimized = fg != IntPtr.Zero && Native.IsIconic(fg);
+            if (fg == lastForeground && minimized == lastMinimized) return;
+            lastForeground = fg; lastMinimized = minimized;
 
             int pid = 0;
             bool isGame = false;
-            if (fg != IntPtr.Zero)
+            if (fg != IntPtr.Zero && !minimized)
             {
                 Native.GetWindowThreadProcessId(fg, out pid);
                 string name = Native.ProcessName(pid);
@@ -391,7 +395,7 @@ namespace FarSeer
             }
         }
 
-        private bool StillInGame() { return active && Native.GetForegroundWindow() == gameWindow; }
+        private bool StillInGame() { return active && Native.GetForegroundWindow() == gameWindow && !Native.IsIconic(gameWindow); }
 
         private void Enqueue(Action job)
         {
