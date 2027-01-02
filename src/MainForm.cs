@@ -39,7 +39,8 @@ namespace FarSeer
         private readonly Switch viewWheel = new Switch("游戏里用 Ctrl+滚轮调节", "向前拉近，向后拉远，每格 100");
         private readonly Switch wideFix = new Switch("宽屏修正", "人物不再被横向拉宽。底部操作面板仍按原样拉伸");
         private readonly Switch windowed = new Switch("窗口模式", "用“启动游戏”打开时有效", null, new[] { "全屏", "窗口" });
-        private readonly Tile resolution, font, iconTile, miniTile, aboutTile;
+        private readonly Tile resolution, font;
+        private readonly LookPage looks; private readonly MiniCard miniCard;
         private readonly Label viewStatus = Blocks.Words("");
         private int activeTicks; // 游戏连续处于前台的时间，单位为 timer 的间隔
         private readonly NumberBox delay = new NumberBox("点击延迟（毫秒）", 5, 100, 1);
@@ -63,8 +64,8 @@ namespace FarSeer
         private Icon windowIcon;
         private readonly Timer savedTimer = new Timer { Interval = 2000 }; // 保存成功后按钮上的提示显示多久
 
-        public static readonly string[] PageNames = { "键位", "画面", "功能", "工具" };
-        private const int PageWidth = 760, ViewPage = 1, ToolPage = 3;
+        public static readonly string[] PageNames = { "键位", "画面", "功能", "外观", "工具" };
+        private const int PageWidth = 760, ViewPage = 1, LookIndex = 3;
         private readonly List<TableLayoutPanel> pages = new List<TableLayoutPanel>();
         private readonly List<FlatButton> nav = new List<FlatButton>();
         private readonly Panel host = new Panel { Width = PageWidth, Margin = new Padding(Space.None, Space.None, Space.None, Space.Group) };
@@ -111,10 +112,8 @@ namespace FarSeer
             viewOn = new Switch("视野高度", "游戏默认 1650。改数字并保存后，回到游戏一两秒镜头会移过去", viewHeight);
             resolution = new Tile("分辨率", new FlatButton("修改", Look.Plain, EditResolution));
             font = new Tile("游戏字体", new FlatButton("更换", Look.Plain, EditFont));
-            iconTile = new Tile("程序图标", new FlatButton("更换", Look.Plain, () => { using (var f = new IconForm(config.Icon, ChangeIcon)) f.ShowDialog(this); }));
-            miniTile = new Tile("小窗口外观", new FlatButton("更换", Look.Plain, () => { using (var f = new MiniStyleForm(config.MiniStyle, config.MiniSize, ChooseMiniStyle, ChooseMiniSize)) f.ShowDialog(this); }));
-            aboutTile = new Tile("关于", new FlatButton("查看", Look.Plain, ShowAbout));
-            aboutTile.Show(AppInfo.Version, "使用说明和反馈地址");
+            looks = new LookPage(ChooseMiniStyle, ChooseMiniSize, KeepMini, ChangeIcon, ShowLooks);
+            miniCard = new MiniCard(GoMini);
             BuildLayout(); ShowLooks();
             AutoScaleDimensions = new SizeF(96F, 96F); AutoScaleMode = AutoScaleMode.Dpi; // 必须放在装好控件之后，否则有的控件会被放大两次
             ResumeLayout(true);
@@ -149,6 +148,7 @@ namespace FarSeer
             pages.Add(Page(MemoryCard(), NextLaunchCard()));
             pages.Add(Page(new Card(Blocks.Head("改键"), startPaused, new ActionRow("点击延迟（毫秒）", "点不准或智能施法没反应时调大", delay), sound),
                 Blocks.Grid(2, Space.Group, new Card(Blocks.Head("血条"), nativeBars, holdAlly, holdEnemy), new Card(Blocks.Head("防误触"), blockWin, lockMouse))));
+            pages.Add(Page(looks.Cards));
             pages.Add(ToolPages());
             foreach (Control p in pages) host.Controls.Add(p);
 
@@ -173,12 +173,7 @@ namespace FarSeer
         private Control Side()
         {
             var side = new TableLayoutPanel { ColumnCount = 1, Dock = DockStyle.Fill, Margin = new Padding(Space.None), Padding = new Padding(Space.Group, Space.Edge, Space.Near, Space.Edge), Size = new Size(172, 300) };
-            // 切换的是整个窗口，所以和程序名放在一起，不放进下面的状态里。
-            var mini = new FlatButton("小窗口", Look.Text, GoMini) { Anchor = AnchorStyles.Right, AccessibleDescription = "收起主窗口，只在桌面上显示状态和常用按钮" };
-            TableLayoutPanel brand = Blocks.Table(2);
-            brand.Dock = DockStyle.Fill;
-            brand.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); brand.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            brand.Controls.Add(Blocks.Line(Space.Group, logo, Blocks.Words("先知", null, Fonts.Hero, true)), 0, 0); brand.Controls.Add(mini, 1, 0);
+            Control brand = Blocks.Line(Space.Group, logo, Blocks.Words("先知", null, Fonts.Hero, true));
             brand.Margin = new Padding(Space.Tight, Space.None, Space.None, Space.Edge);
             side.Controls.Add(brand);
             for (int i = 0; i < PageNames.Length; i++)
@@ -192,10 +187,12 @@ namespace FarSeer
             admin.Visible = false;
             admin.Margin = new Padding(Space.None, Space.Near, Space.None, Space.None);
             stateHint.MaximumSize = new Size(128, 0); stateHint.Margin = new Padding(Space.None, Space.Tight, Space.None, Space.Near);
-            stateCard = new Card(Ui.Panel, Blocks.Line(Space.Tight, stateDot, stateTitle), stateHint, flip, admin) { Dock = DockStyle.None, Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom, Margin = new Padding(Space.None), Padding = new Padding(Space.Group) };
-            side.Controls.Add(stateCard);
+            stateCard = new Card(Ui.Panel, Blocks.Line(Space.Tight, stateDot, stateTitle), stateHint, flip, admin) { Dock = DockStyle.None, Padding = new Padding(Space.Group) };
+            TableLayoutPanel low = Blocks.Stack(Space.Group, miniCard, stateCard);
+            low.Anchor |= AnchorStyles.Bottom;
+            side.Controls.Add(low);
             for (int i = 0; i <= PageNames.Length; i++) side.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            side.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // 状态卡片占满剩余高度，靠下放
+            side.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // 剩余的高度都给下面两张卡片，靠下放
             return side;
         }
 
@@ -358,13 +355,9 @@ namespace FarSeer
             return new Card(Blocks.Head("启动设置", "下次启动游戏生效，修改前先退出游戏"), tiles);
         }
 
-        /// <summary>在小卡片上写出现在的图标和小窗口风格。</summary>
-        private void ShowLooks()
-        {
-            iconTile.Show(AppIcon.Titles[Array.IndexOf(AppIcon.Names, AppIcon.Valid(config.Icon))], "窗口、任务栏和托盘");
-            string style = MiniStyle.Valid(config.MiniStyle);
-            miniTile.Show(MiniStyle.Titles[Array.IndexOf(MiniStyle.Names, style)], "大小：" + MiniSize.Title(MiniSize.Valid(config.MiniSize)));
-        }
+        /// <summary>“外观”页和左下角的卡片改成现在的图标、风格和大小。</summary>
+        private void ShowLooks() { looks.Show(config); miniCard.Show(MiniStyle.Valid(config.MiniStyle)); }
+        internal LookPage Looks { get { return looks; } }
 
         /// <summary>在小卡片上写出现在的分辨率和字体。</summary>
         internal void ShowCurrent()
@@ -395,7 +388,7 @@ namespace FarSeer
                 new Card(new ActionRow("功能没生效？先做一键自检", "逐项检查游戏、改键和画面功能，并说明该怎么办", new FlatButton("开始自检", Look.Primary, ShowSelfCheck), true)) { Padding = new Padding(Space.Wide, Space.Edge, Space.Wide, Space.Edge) },
                 new Card(Blocks.Head("排查问题"), new ActionRow("校准格子位置", "按键点错格子时，在游戏里重新记录技能栏和包裹栏的位置", calibrate),
                     new ActionRow("诊断信息", "反馈问题时附上。不含聊天、其他按键和文件路径", copy)),
-                new Card(Blocks.Head("程序"), Blocks.Grid(3, Space.Group, iconTile, miniTile, aboutTile)));
+                new Card(new ActionRow("关于 FarSeer 先知 " + AppInfo.Version, "使用说明和反馈地址", new FlatButton("查看", Look.Plain, ShowAbout))) { Padding = new Padding(Space.Edge, Space.Tight, Space.Edge, Space.Tight) });
         }
 
         // ---------- 键位的即时提示和键盘预览 ----------
@@ -426,7 +419,7 @@ namespace FarSeer
             string text = errors.Count > 0 ? errors[0] : dirty ? "● 有未保存的修改" : "已全部保存";
             if (savedLine.Text != text) savedLine.Text = text;
             savedLine.ForeColor = errors.Count > 0 ? Ui.Red : dirty ? Ui.Orange : Ui.Soft;
-            save.Visible = savedLine.Visible = page != ToolPage || dirty || errors.Count > 0 || savedTimer.Enabled; // “工具”页没有要保存的内容
+            save.Visible = savedLine.Visible = page < LookIndex || dirty || errors.Count > 0 || savedTimer.Enabled; // “外观”立即生效，“工具”没有设置，都不用保存
             save.Look = dirty || errors.Count > 0 ? Look.Primary : Look.Plain; // 没有修改时只是变淡，仍然能点：画面功能写入失败后，重新保存可以再试
         }
 
@@ -598,11 +591,29 @@ namespace FarSeer
         {
             MiniForm old = mini;
             Point at = old.Location;
-            if (config.MiniKeep != on) { Config c = config.Clone(); c.MiniKeep = on; if (!Apply(c)) return; }
+            if (!SetKeep(on)) return;
             if (!RememberMini(on, on ? at : (Point?)null)) return;
             mini = NewMini(on);
             old.Close();
             if (on) mini.OpenPinned(at); else { mini.Location = at; mini.Show(); mini.Activate(); }
+        }
+
+        private bool SetKeep(bool on)
+        {
+            if (config.MiniKeep == on) return true;
+            Config c = config.Clone();
+            c.MiniKeep = on;
+            if (!Apply(c)) return false;
+            ShowLooks();
+            return true;
+        }
+
+        /// <summary>在“外观”页改的。关掉时，正显示着的小窗口也收起：人已经点到别处了。</summary>
+        internal bool KeepMini(bool on)
+        {
+            if (!SetKeep(on)) return false;
+            if (!on && mini != null) mini.Close();
+            return true;
         }
 
         private void OpenMini()
