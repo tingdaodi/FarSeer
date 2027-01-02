@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Reflection;
 using System.Windows.Forms;
 
 namespace FarSeer
@@ -9,10 +10,12 @@ namespace FarSeer
     internal static class AppInfo
     {
         public const string Home = "https://github.com/tingdaodi/FarSeer";
-        public static readonly string Version = Show(typeof(AppInfo).Assembly.GetName().Version);
+        /// <summary>完整版本号，例如 4.0.0-rc.1，前面加 v 就是 Git 标签。</summary>
+        public static readonly string Full = ((AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(typeof(AppInfo).Assembly, typeof(AssemblyInformationalVersionAttribute))).InformationalVersion;
+        public static readonly string Version = Show(Full);
 
-        /// <summary>修复版显示三位，例如 V3.16.1；第三位是 0 时省略。</summary>
-        internal static string Show(System.Version v) { return "V" + v.ToString(v.Build > 0 ? 3 : 2); }
+        /// <summary>预发布版原样显示，例如 V4.0.0-rc.1；正式版第三位是 0 时省略，例如 V4.0、V3.16.1。</summary>
+        internal static string Show(string full) { return "V" + (!full.Contains("-") && full.EndsWith(".0") ? full.Substring(0, full.Length - 2) : full); }
     }
 
     /// <summary>“关于”窗口。本工具自己不联网，链接都交给浏览器打开。</summary>

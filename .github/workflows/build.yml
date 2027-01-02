@@ -1,5 +1,5 @@
 # 每次提交都编译并运行单元测试；推送 v 开头的标签时，另外生成来源证明。
-# 不会自动发布：发布时从运行结果里下载 FarSeer.exe，放到 Releases。
+# 不会自动发布：发布时从运行结果里下载 FarSeer.exe，放到 Releases。版本规则见 docs/versioning.md。
 name: 构建和测试
 
 on:
@@ -30,9 +30,13 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $v = [version](Get-Item bin\FarSeer.exe).VersionInfo.FileVersion
-          $tag = "v$($v.Major).$($v.Minor).$($v.Build)"
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne $tag) { throw "Tag $env:GITHUB_REF_NAME does not match program version $tag" }
+          # ProductVersion 是完整版本号，预发布版带 -alpha.N、-beta.N 或 -rc.N
+          $info = (Get-Item bin\FarSeer.exe).VersionInfo
+          $full = $info.ProductVersion
+          if ($full -cnotmatch '^\d+\.\d+\.\d+(-(alpha|beta|rc)\.[1-9]\d*)?$') { throw "Bad version $full" }
+          if (([version]$info.FileVersion).ToString(3) -ne $full.Split('-')[0]) { throw "File version $($info.FileVersion) does not match $full" }
+          $tag = "v$full"
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne $tag) { throw "Tag $env:GITHUB_REF_NAME does not match program version $tag" }
           $hash = (Get-FileHash bin\FarSeer.exe -Algorithm SHA256).Hash
           "FarSeer.exe $tag`n`nSHA-256: ``$hash``" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
 

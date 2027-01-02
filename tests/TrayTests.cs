@@ -20,8 +20,9 @@ namespace FarSeer
         private static void Menu(Action<object, object, string> eq)
         {
             var v = typeof(AppInfo).Assembly.GetName().Version;
-            eq("V" + v.Major + "." + v.Minor + (v.Build > 0 ? "." + v.Build : ""), AppInfo.Version, "version text");
-            eq("V3.16,V3.16.1,V4.0", AppInfo.Show(new Version(3, 16, 0, 0)) + "," + AppInfo.Show(new Version(3, 16, 1, 0)) + "," + AppInfo.Show(new Version(4, 0)), "fix versions show three parts");
+            eq(v.ToString(3), AppInfo.Full.Split((char)45)[0], "full version matches the assembly version");
+            eq(true, System.Text.RegularExpressions.Regex.IsMatch(AppInfo.Full, @"^\d+\.\d+\.\d+(-(alpha|beta|rc)\.[1-9]\d*)?$"), "version follows docs/versioning.md: " + AppInfo.Full);
+            eq("V3.16,V3.16.1,V4.0,V4.10,V4.0.0-rc.1,V4.0.0-beta.10", string.Join(",", new[] { "3.16.0", "3.16.1", "4.0.0", "4.10.0", "4.0.0-rc.1", "4.0.0-beta.10" }.Select(AppInfo.Show)), "version text");
 
             string path = Path.Combine(Path.GetTempPath(), "FarSeer.tray." + Guid.NewGuid().ToString("N") + ".json");
             var c = new Config { Version = 3, Sound = false, StartPaused = true, GamePath = @"C:\none\War3.exe" };
