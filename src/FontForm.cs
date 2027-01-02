@@ -15,30 +15,30 @@ namespace FarSeer
         private readonly string directory;
         private readonly Func<bool> gameRunning;
         private readonly List<FontFile> fonts;
-        private readonly ListBox list = new ListBox { Width = 280, Height = 300, IntegralHeight = false };
-        private readonly PictureBox preview = new PictureBox { Width = 520, Height = 210, BackColor = Color.Black, Margin = new Padding(3, 3, 3, 8) };
-        private readonly Label current = new Label { AutoSize = true, Margin = new Padding(3, 3, 3, 8) };
-        private readonly Label hint = new Label { AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = Ui.Soft };
-        private readonly FlatButton use = new FlatButton("使用这个字体", Look.Primary), restore = new FlatButton("恢复原来的字体");
+        private readonly PickList box = new PickList("字体") { Size = new Size(280, 288) };
+        private readonly ListBox list;
+        private readonly PictureBox preview = new PictureBox { Width = 520, Height = 210, BackColor = Color.Black };
+        private readonly Label current = Blocks.Words("", null, Fonts.Row, true);
+        private readonly Label hint = Blocks.Words("", Ui.Soft);
+        private readonly FlatButton use = new FlatButton("使用这个字体", Look.Primary), restore = new FlatButton("恢复原来的字体", Look.Text);
 
         public FontForm(string directory, Func<bool> gameRunning) : base(Title)
         {
-            this.directory = directory; this.gameRunning = gameRunning;
+            this.directory = directory; this.gameRunning = gameRunning; list = box.List;
+            hint.MaximumSize = current.MaximumSize = new Size(520, 0);
 
             // 黑体放最前：Windows 自带，行高和游戏原版一致。
             fonts = FontFile.Installed().Select(FontFile.Load).Where(f => f.Problem == null)
                 .OrderBy(f => IsRecommended(f) ? 0 : 1).ThenBy(f => f.Name, StringComparer.CurrentCulture).ToList();
             foreach (FontFile f in fonts) list.Items.Add(Caption(f));
 
-            var right = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(8, 0, 0, 0) };
-            right.Controls.AddRange(new Control[] { current, preview, hint });
-            var top = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-            top.Controls.Add(list); top.Controls.Add(right);
+            TableLayoutPanel right = Blocks.Stack(Space.Group, current, preview, hint), top = Blocks.Table(2);
+            right.Anchor = AnchorStyles.Top | AnchorStyles.Left; right.Margin = new Padding(Space.Edge, Space.None, Space.None, Space.None);
+            top.Controls.Add(box, 0, 0); top.Controls.Add(right, 1, 0);
 
-            FlatButton browse = new FlatButton("选择字体文件"), close = CloseButton();
-            var note = new Label { AutoSize = true, ForeColor = Ui.Soft, Margin = new Padding(3, 8, 3, 0),
-                Text = "下次启动游戏生效。列表里只有检查通过的字体，游戏打不开的已经隐藏。\n字体放在游戏目录新建的 t.mpq 里，原有文件不变；自带字体的地图仍显示自己的字体。" };
-            Fill(new Control[] { top, note }, browse, restore, use, close);
+            FlatButton browse = new FlatButton("选择字体文件…"), close = CloseButton();
+            Label note = Blocks.Words("下次启动游戏生效。列表里只有检查通过的字体，游戏打不开的已经隐藏。\n字体放在游戏目录新建的 t.mpq 里，原有文件不变；自带字体的地图仍显示自己的字体。", Ui.Soft);
+            Fill(new Control[] { top, note }, new[] { browse, restore }, close, use);
             CancelButton = close;
 
             list.SelectedIndexChanged += delegate { ShowSelected(); };
@@ -58,7 +58,7 @@ namespace FarSeer
         private void RefreshState()
         {
             GameFont.State s = GameFont.Read(directory);
-            current.Text = "现在使用：" + (s.Installed ? s.Name : s.Foreign ? "别的程序放的字体" : "游戏里原来的字体");
+            current.Text = "现在使用：" + s.Caption; current.ForeColor = Ui.Ink;
             restore.Enabled = s.Installed;
         }
 
@@ -77,7 +77,7 @@ namespace FarSeer
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 FontFile f = FontFile.Load(d.FileName);
-                if (f.Problem != null) { MessageBox.Show(this, "“" + f.Name + "”不能用：" + f.Problem + "。", Title, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+                if (f.Problem != null) { Tell(this, "这个字体不能用", "“" + f.Name + "”：" + f.Problem + "。", true); return; }
                 fonts.Add(f);
                 list.SelectedIndex = list.Items.Add(Caption(f));
             }
@@ -85,17 +85,16 @@ namespace FarSeer
 
         private void Change(Action action, string done)
         {
-            if (gameRunning()) { MessageBox.Show(this, "请先退出游戏再更换字体。", Title); return; }
+            if (gameRunning()) { Tell(this, "先退出游戏", "请先退出游戏再更换字体。", true); return; }
             try { action(); }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "没有成功：" + ex.Message + (ex is UnauthorizedAccessException ? "\n\n游戏目录不允许写入，可以用管理员身份运行本工具后再试。" : ""),
-                    Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Tell(this, "字体没有更换", ex.Message + (ex is UnauthorizedAccessException ? "\n\n游戏目录不允许写入，可以用管理员身份运行本工具后再试。" : ""), true);
                 RefreshState();
                 return;
             }
             RefreshState();
-            MessageBox.Show(this, done, Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            current.Text = done; current.ForeColor = Ui.Green;
         }
 
         /// <summary>按游戏里的配色画几行样例。</summary>

@@ -44,25 +44,20 @@ namespace FarSeer
     {
         public IconForm(string current, Func<string, bool> choose) : base("更换图标")
         {
-            var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-            for (int i = 0; i < AppIcon.Names.Length; i++)
+            var all = new OptionCard[AppIcon.Names.Length];
+            for (int i = 0; i < all.Length; i++)
             {
                 string name = AppIcon.Names[i];
-                var b = new RadioButton
-                {
-                    Appearance = Appearance.Button, Text = AppIcon.Titles[i], Image = AppIcon.Draw(name, Ui.S(72)), FlatStyle = FlatStyle.Flat, BackColor = Color.White,
-                    TextImageRelation = TextImageRelation.ImageAboveText, TextAlign = ContentAlignment.MiddleCenter,
-                    AutoSize = true, MinimumSize = new Size(100, 110), Checked = name == AppIcon.Valid(current)
-                };
-                b.FlatAppearance.BorderColor = Ui.Edge; b.FlatAppearance.CheckedBackColor = Ui.Chosen; b.FlatAppearance.MouseOverBackColor = Ui.Tint;
-                b.Click += delegate { if (!choose(name)) Close(); };
-                row.Controls.Add(b);
+                Bitmap image = AppIcon.Draw(name, Ui.S(72));
+                all[i] = new OptionCard(AppIcon.Titles[i], "", image) { Checked = name == AppIcon.Valid(current) };
+                all[i].Click += delegate { if (!choose(name)) Close(); };
+                all[i].Disposed += delegate { image.Dispose(); };
             }
-            var note = new Label { AutoSize = true, ForeColor = Ui.Soft, Margin = new Padding(3, 8, 3, 0),
-                Text = "点一款立即生效，窗口、任务栏和托盘会一起更换。\nFarSeer.exe 文件和快捷方式的图标不变。" };
+            Label note = Blocks.Words("点一款立即生效，窗口、任务栏和托盘会一起更换。\nFarSeer.exe 文件和快捷方式的图标不变。", Ui.Soft);
             FlatButton close = CloseButton();
-            Fill(new Control[] { row, note }, close);
+            Fill(new Control[] { Blocks.Line(Space.Near, all), note }, new FlatButton[0], close);
             AcceptButton = close; CancelButton = close;
+            ActiveControl = Array.Find(all, b => b.Checked); // 没选中的一得到焦点就会被选中
         }
     }
 }

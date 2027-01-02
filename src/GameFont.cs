@@ -26,6 +26,8 @@ namespace FarSeer
             public bool Installed;  // 正在使用本工具放入的字体
             public bool Foreign;    // 有别的程序放的 t.mpq
             public string Name = "";
+            /// <summary>给人看的名称。</summary>
+            public string Caption { get { return Installed ? Name : Foreign ? "别的程序放的字体" : "原来的字体"; } }
             public int OldSwitch = -1; // 安装前开关的值，-1 表示没有
         }
 

@@ -17,7 +17,7 @@ namespace FarSeer
     internal sealed class TrayPanel : Form
     {
         private readonly Func<PanelState> read;
-        private readonly Label title = new Label { AutoSize = true, ForeColor = Color.White, Margin = new Padding(0) }, hint = new Label { AutoSize = true, MaximumSize = new Size(200, 0), ForeColor = Ui.DarkSoft, Margin = new Padding(0, 2, 0, 0) };
+        private readonly Label title = Blocks.Words("", Ui.OnDark, Fonts.Title, true), hint = Blocks.Words("", Ui.DarkSoft);
         private readonly List<FlatButton> profiles = new List<FlatButton>();
         private readonly FlatButton launch, toggle;
         private readonly Eye eye = new Eye();
@@ -26,41 +26,43 @@ namespace FarSeer
         public TrayPanel(Func<PanelState> read, Action<string> pick, Action start, Action flip, Action open)
         {
             this.read = read;
-            Text = "FarSeer 先知"; Font = new Font("Microsoft YaHei UI", 9F); BackColor = Color.White;
+            Text = "FarSeer 先知"; Font = Fonts.Get(Fonts.Body); BackColor = Ui.Panel;
             SuspendLayout(); // 控件都放好之后再统一缩放
             FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; ShowInTaskbar = false; TopMost = true; KeyPreview = true;
             AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink; Padding = new Padding(1);
 
-            title.Font = new Font(Font.FontFamily, 12F, FontStyle.Bold);
-            var words = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0), Anchor = AnchorStyles.Left };
-            words.Controls.Add(title); words.Controls.Add(hint);
-            var head = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, BackColor = Ui.Dark, Padding = new Padding(14, 12, 10, 12), Margin = new Padding(0), Dock = DockStyle.Fill };
+            hint.MaximumSize = new Size(200, 0);
+            TableLayoutPanel words = Blocks.Stack(Space.Tight, title, hint), head = Blocks.Table(2);
+            words.Anchor = AnchorStyles.Left;
+            head.BackColor = Ui.Dark; head.Padding = new Padding(Space.Edge, Space.Group, Space.Edge, Space.Group); head.Dock = DockStyle.Fill;
             head.Controls.Add(eye, 0, 0); head.Controls.Add(words, 1, 0);
 
             PanelState s = read();
             const int width = 276;
-            var list = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Margin = new Padding(0) };
+            const int row = Sizes.Nav + Space.Tight;
+            TableLayoutPanel list = Blocks.Table(1);
             foreach (var p in s.Profiles)
             {
                 string name = p.Key;
-                var b = new FlatButton(name, Look.Nav, () => { pick(name); Reload(); }) { Aside = p.Value, AutoSize = false, Size = new Size(width - (s.Profiles.Count > 6 ? 20 : 0), 36), Margin = new Padding(0, 0, 0, 4) };
+                var b = new FlatButton(name, Look.Nav, () => { pick(name); Reload(); }) { Aside = p.Value, AutoSize = false, Size = new Size(width - (s.Profiles.Count > 6 ? 20 : 0), Sizes.Nav), Margin = new Padding(Space.None, Space.None, Space.None, Space.Tight) };
                 profiles.Add(b); list.Controls.Add(b);
             }
             Control area = list;
             if (s.Profiles.Count > 6) // 方案很多时在面板里滚动
             {
-                var scroll = new Panel { AutoScroll = true, Size = new Size(width, 6 * 40), Margin = new Padding(0) };
+                var scroll = new Panel { AutoScroll = true, Size = new Size(width, 6 * row), Margin = new Padding(Space.None) };
                 scroll.Controls.Add(list); area = scroll;
             }
-            launch = new FlatButton("启动游戏", Look.Launch, () => { Dismiss(); start(); }) { AutoSize = false, Size = new Size(width, 42), Margin = new Padding(0, 4, 0, 8) };
-            toggle = new FlatButton("", Look.Plain, () => { flip(); Reload(); }) { AutoSize = false, Size = new Size((width - 8) / 2, 34), Margin = new Padding(0, 0, 8, 0) };
-            var settings = new FlatButton("打开设置", Look.Plain, () => { Dismiss(); open(); }) { AutoSize = false, Size = new Size((width - 8) / 2, 34), Margin = new Padding(0) };
-            var last = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-            last.Controls.Add(toggle); last.Controls.Add(settings);
-            var body = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Padding = new Padding(12), Margin = new Padding(0) };
+            launch = new FlatButton("启动游戏", Look.Launch, () => { Dismiss(); start(); }) { AutoSize = false, Size = new Size(width, Sizes.Nav), Margin = new Padding(Space.None, Space.Tight, Space.None, Space.Near) };
+            toggle = new FlatButton("", Look.Plain, () => { flip(); Reload(); }) { AutoSize = false, Size = new Size((width - Space.Near) / 2, Sizes.Control) };
+            var settings = new FlatButton("打开设置", Look.Plain, () => { Dismiss(); open(); }) { AutoSize = false, Size = new Size((width - Space.Near) / 2, Sizes.Control) };
+            Control last = Blocks.Line(Space.Near, toggle, settings);
+            TableLayoutPanel body = Blocks.Table(1);
+            body.Padding = new Padding(Space.Group);
             body.Controls.Add(area); body.Controls.Add(launch); body.Controls.Add(last);
 
-            var root = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Location = new Point(1, 1), Margin = new Padding(0) };
+            TableLayoutPanel root = Blocks.Table(1);
+            root.Location = new Point(1, 1); // 外面留一条线的位置
             root.Controls.Add(head); root.Controls.Add(body);
             Controls.Add(root);
             AutoScaleDimensions = new SizeF(96F, 96F); AutoScaleMode = AutoScaleMode.Dpi;
@@ -104,7 +106,7 @@ namespace FarSeer
         {
             private Color iris = Ui.Off;
             public Color Iris { set { if (iris == value) return; iris = value; Invalidate(); } }
-            public Eye() { Size = new Size(64, 34); Margin = new Padding(0, 0, 12, 0); Anchor = AnchorStyles.Left; SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true); SetStyle(ControlStyles.Selectable, false); }
+            public Eye() { Size = new Size(64, 34); Margin = new Padding(Space.None, Space.None, Space.Group, Space.None); Anchor = AnchorStyles.Left; SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true); SetStyle(ControlStyles.Selectable, false); }
             protected override void OnPaint(PaintEventArgs e)
             {
                 Graphics g = e.Graphics;

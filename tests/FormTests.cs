@@ -13,7 +13,7 @@ namespace FarSeer
         public static void Run(Action<object, object, string> eq)
         {
             Exception failure = null;
-            var t = new Thread(() => { try { Saving(eq); ManageProfiles(eq); Pages(eq); Preview(eq); Panel(eq); Check(eq); Dialogs(eq); Calibration(eq); Fit(eq); Diagnostics(eq); } catch (Exception ex) { failure = ex; } });
+            var t = new Thread(() => { try { Saving(eq); ManageProfiles(eq); Pages(eq); Preview(eq); Panel(eq); Check(eq); Dialogs(eq); Inputs(eq); Colors(eq); Calibration(eq); Fit(eq); Diagnostics(eq); } catch (Exception ex) { failure = ex; } });
             t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join();
             eq(null, failure == null ? null : failure.ToString(), "settings form works");
         }
@@ -67,7 +67,7 @@ namespace FarSeer
                 Find<Button>(form, "恢复默认键位").PerformClick();
                 eq(true, All(form).OfType<KeyBox>().Any(k => k.Text == "M") && All(form).OfType<KeyBox>().Any(k => k.Text == "Home"), "default keys restored");
                 eq(false, Find<CheckBox>(form, "游戏中屏蔽 Win 键").Checked || Find<CheckBox>(form, "切换时播放提示音").Checked, "options kept by default keys");
-                eq(true, All(form).OfType<NumericUpDown>().Any(n => n.Value == 50), "delay kept by default keys");
+                eq(true, All(form).OfType<NumberBox>().Any(n => n.Value == 50), "delay kept by default keys");
                 eq(1, All(form).OfType<CheckBox>().Count(b => b.Text == "智能" && b.Checked), "smart cast kept by default keys");
                 eq("Primary,1", Find<FlatButton>(form, "保存并应用").Look + "," + All(form).OfType<Label>().Count(l => l.Text == "● 有未保存的修改"), "unsaved edits stand out");
 
@@ -139,7 +139,12 @@ namespace FarSeer
                     eq(true, page.Right <= page.Parent.Width && page.Bottom <= page.Parent.Height, "page fits: " + name + " " + page.Bounds + " in " + page.Parent.Size);
                     foreach (Control c in All(page)) eq(true, c.Left >= 0 && c.Top >= 0 && c.Right <= c.Parent.Width && c.Bottom <= c.Parent.Height, "inside its card: " + name + " " + c.GetType().Name + " " + c.Text + " " + c.Bounds + " in " + c.Parent.Size);
                     eq(size, form.Size, "window keeps its size on " + name);
-                }                eq(false, form.Dirty, "turning pages changes nothing");
+                }
+                eq(false, form.Dirty, "turning pages changes nothing");
+                Styled(eq, form); // 包括四页
+                foreach (Control p in form.Pages) eq(true, All(p).OfType<FlatButton>().Count(b => b.Look == Look.Primary) <= 1, "at most one main action per page");
+                eq("分辨率,游戏字体", string.Join(",", All(form.Pages[1]).OfType<Tile>().Select(x => x.Text)), "current values shown on the picture page");
+                eq(true, All(form.Pages[1]).OfType<Tile>().All(x => x.Value.Length > 0 && x.Detail.Length > 0), "tiles are filled in");
 
                 var save = Find<FlatButton>(form, "保存并应用"); var sound = Find<CheckBox>(form, "切换时播放提示音");
                 form.ShowPage(3); eq(false, save.Visible, "nothing to save on the tools page");
@@ -163,6 +168,7 @@ namespace FarSeer
                 eq(null, form.Keyboard, "preview closed by default");
                 form.SetPreview(true);
                 KeyboardView v = form.Keyboard.View;
+                Styled(eq, form.Keyboard);
                 eq("True,True,True", form.Keyboard.Visible + "," + runtime.Engine.Config.KeyboardOn + "," + Saved(path).KeyboardOn, "preview open and remembered");
                 eq("移动,停止,编队,", v.UseOf("P") + "," + v.UseOf("S") + "," + v.UseOf("1") + "," + v.UseOf("Z"), "uses shown");
                 eq(false, form.Dirty, "opening the preview is not an edit");
@@ -210,6 +216,7 @@ namespace FarSeer
                 using (TrayPanel p = form.NewPanel())
                 {
                     p.StartPosition = FormStartPosition.Manual; p.Location = new Point(-5000, -5000); p.Show();
+                    Styled(eq, p);
                     Func<string, FlatButton> row = name => All(p).OfType<FlatButton>().Single(b => b.Look == Look.Nav && b.Text == name);
                     string first = runtime.Engine.Config.Profiles[0].Name;
                     eq("False,True", row(first).Selected + "," + row("乙").Selected, "panel marks the current profile");
@@ -273,12 +280,12 @@ namespace FarSeer
             With((form, runtime, path) =>
             {
                 string copied = null;
-                using (var f = new CheckForm(form.Examine, t => copied = t) { StartPosition = FormStartPosition.Manual, Location = new Point(-5000, -5000) })
+                using (var f = new CheckForm(form.Examine, t => { copied = t; return true; }) { StartPosition = FormStartPosition.Manual, Location = new Point(-5000, -5000) })
                 {
-                    f.Show();
+                    f.Show(); Styled(eq, f);
                     int rows = All(f).Count(x => x is Label); Size full = f.Size; int card = All(f).OfType<Card>().Single().Height;
                     Find<Button>(f, "重新检查").PerformClick(); eq(rows, All(f).Count(x => x is Label), "check again replaces the list"); eq(full + " " + card, f.Size + " " + All(f).OfType<Card>().Single().Height, "check again keeps the layout");
-                    Find<Button>(f, "复制结果").PerformClick(); eq(true, copied != null && copied.Contains("游戏目录"), "check result copied");
+                    Find<Button>(f, "复制结果").PerformClick(); eq(true, copied != null && copied.Contains("游戏目录") && All(f).OfType<Button>().Any(b => b.Text == "已复制 ✓"), "check result copied");
                 }
             });
         }
@@ -290,16 +297,85 @@ namespace FarSeer
             Directory.CreateDirectory(dir);
             try
             {
-                foreach (Dialog d in new Dialog[] { new AboutForm("Eye"), new IconForm("Eye", n => true), new FontForm(dir, () => false), new ResolutionForm(new Size(1024, 768), () => false, s => { }) })
+                TextField field; Check copy;
+                foreach (Dialog d in new[] { new AboutForm("Eye"), new IconForm("Eye", n => true), new FontForm(dir, () => false), new ResolutionForm(new Size(1024, 768), () => false, s => { }),
+                    new ResolutionForm(Size.Empty, () => true, s => { }), MainForm.NameDialog("新建方案", "", true, "甲", out field, out copy), MainForm.NameDialog("改名", "甲", false, "甲", out field, out copy),
+                    Dialog.Message("消息", new string('长', 200), true, Dialog.CloseButton("取消"), new FlatButton("保存", Look.Primary)) })
                     using (d)
                     {
                         d.StartPosition = FormStartPosition.Manual; d.Location = new Point(-5000, -5000); d.Show(); Application.DoEvents();
-                        eq(0, All(d).OfType<Button>().Count(b => !(b is FlatButton)), "no plain system buttons: " + d.Text);
-                        eq(true, d.CancelButton != null, "Esc closes: " + d.Text);
+                        Styled(eq, d);
+                        if (d.Text != "消息") eq(true, d.CancelButton != null, "Esc closes: " + d.Text);
                         foreach (Control c in All(d)) eq(true, c.Left >= 0 && c.Top >= 0 && c.Right <= c.Parent.ClientSize.Width && c.Bottom <= c.Parent.ClientSize.Height, "inside the dialog: " + d.Text + " " + c.GetType().Name + " " + c.Text + " " + c.Bounds + " in " + c.Parent.ClientSize);
                     }
             }
             finally { Directory.Delete(dir, true); }
+        }
+
+        /// <summary>界面只用统一的控件、间距和字号。以后新加的内容不符合时，在这里就会失败。</summary>
+        private static void Styled(Action<object, object, string> eq, Form f)
+        {
+            // 用来排版和显示文字的系统控件可以直接用；能操作的要用包装过的。
+            Type[] plain = { typeof(Label), typeof(Panel), typeof(PictureBox), typeof(TableLayoutPanel), typeof(FlowLayoutPanel) };
+            foreach (Control c in All(f))
+            {
+                string name = f.Text + ": " + c.GetType().Name + " \"" + c.Text + "\"";
+                if (c is ScrollBar) continue;
+                eq(true, c.GetType().Namespace == "FarSeer" || plain.Contains(c.GetType()) || c.Parent is IFrame, "shared control: " + name);
+                eq(true, OnScale(c.Margin) && OnScale(c.Padding), "shared spacing: " + name + " margin " + c.Margin + " padding " + c.Padding);
+                if (!(c is KeyBox) && c.Text.Length > 0) eq(true, Fonts.All.Any(s => Math.Abs(s - c.Font.SizeInPoints) < 0.05), "shared font size: " + name + " " + c.Font.SizeInPoints);
+            }
+        }
+
+        private static bool OnScale(Padding p) { return new[] { p.Left, p.Top, p.Right, p.Bottom }.All(n => Space.All.Any(s => Math.Abs(Ui.S(s) - n) <= (s == 0 ? 0 : 1))); } // 缩放时取整可能差 1
+
+        /// <summary>自己画的输入控件。</summary>
+        private static void Inputs(Action<object, object, string> eq)
+        {
+            using (var n = new NumberBox("测试", 5, 100, 10))
+            {
+                n.Value = 50; n.Step(1); eq(60, n.Value, "number steps up"); n.Step(-1); n.Step(-1); eq(40, n.Value, "number steps down");
+                n.Value = 1000; eq(100, n.Value, "number kept below the limit"); n.Step(1); eq(100, n.Value, "number stops at the limit");
+                TextBox box = All(n).OfType<TextBox>().Single();
+                box.Text = "2"; eq("5,2", n.Value + "," + box.Text, "half-typed number is clamped but not rewritten"); box.Text = ""; eq(100, n.Value, "empty number keeps the last value");
+            }
+            eq("16:9,16:9,4:3,16:10,21:9,5:4,", string.Join(",", new[] { new Size(1920, 1080), new Size(1366, 768), new Size(1024, 768), new Size(1920, 1200), new Size(3440, 1440), new Size(1280, 1024), new Size(1000, 1000) }.Select(GameSettings.Ratio)), "aspect ratios");
+
+            var old = new Size(1024, 768);
+            using (var f = new ResolutionForm(old, () => false, s => { }) { StartPosition = FormStartPosition.Manual, Location = new Point(-5000, -5000) })
+            {
+                f.Show();
+                FlatButton save = Find<FlatButton>(f, "保存"); Select list = All(f).OfType<Select>().Single(); OptionCard[] cards = All(f).OfType<OptionCard>().ToArray();
+                eq("1,True", cards.Count(c => c.Checked) + "," + (cards.Select(c => c.Text).Distinct().Count() == cards.Length), "one resolution chosen, none offered twice");
+                bool same = GameSettings.ReadResolution(GameSettings.VideoKey) == old;
+                cards.Single(c => c.Text == GameSettings.Show(old)).Checked = true;
+                eq(!same + ",1,True", save.Enabled + "," + cards.Count(c => c.Checked) + "," + list.Text.StartsWith("1024 × 768"), "card chosen, list follows");
+                int other = Enumerable.Range(0, list.Items.Count).Where(i => !cards.Any(c => list.Items[i].ToString().StartsWith(c.Text + "（") || list.Items[i].ToString() == c.Text)).DefaultIfEmpty(-1).First();
+                if (other >= 0) { list.SelectedIndex = other; eq("True,0", save.Enabled + "," + cards.Count(c => c.Checked), "list chosen, no card marked"); }
+            }
+            using (var f = new ResolutionForm(old, () => true, s => { }) { StartPosition = FormStartPosition.Manual, Location = new Point(-5000, -5000) })
+            {
+                f.Show(); All(f).OfType<Select>().Single().SelectedIndex = 0;
+                eq("False,False,1", Find<FlatButton>(f, "保存").Enabled + "," + Find<FlatButton>(f, "恢复原来的分辨率").Enabled + "," + All(f).OfType<Label>().Count(l => l.Text.StartsWith("请先退出游戏")), "nothing to save while the game runs");
+            }
+        }
+
+        /// <summary>文字和底色的对比度，以及高对比度模式。</summary>
+        private static void Colors(Action<object, object, string> eq)
+        {
+            Func<Color, double> light = c => { double[] v = new[] { c.R, c.G, c.B }.Select(x => x / 255.0).Select(x => x <= 0.03928 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4)).ToArray(); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+            Action<Color, Color, double, string> check = (a, b, need, name) => { double x = light(a), y = light(b), r = (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05); eq(true, r >= need, "contrast of " + name + ": " + r.ToString("0.00") + ", needs " + need); };
+            bool was = Ui.HighContrast;
+            try
+            {
+                Ui.Load(false);
+                check(Ui.Ink, Ui.Back, 4.5, "text"); check(Ui.Soft, Ui.Back, 4.5, "hints"); check(Ui.Soft, Ui.Quiet, 4.5, "smart cast off"); check(Ui.OnTeal, Ui.Teal, 4.5, "main button"); check(Ui.Teal, Ui.Back, 4.5, "text button");
+                check(Ui.OnGold, Ui.Gold, 4.5, "start button"); check(Ui.DarkSoft, Ui.Dark, 4.5, "game path"); check(Ui.Orange, Ui.Back, 4.5, "warning"); check(Ui.Red, Ui.Panel, 4.5, "error"); check(Ui.OnChosen, Ui.Chosen, 4.5, "chosen item");
+                check(Ui.Edge, Ui.Panel, 3, "input border"); check(Ui.Off, Ui.Panel, 3, "switch off"); check(Ui.Teal, Ui.Panel, 3, "focus");
+                Ui.Load(true);
+                eq(SystemColors.Window + "," + SystemColors.WindowText + "," + SystemColors.HighlightText, Ui.Panel + "," + Ui.Ink + "," + Ui.OnTeal, "high contrast uses the system colors");
+            }
+            finally { Ui.Load(was); }
         }
 
         private static void Calibration(Action<object, object, string> eq)

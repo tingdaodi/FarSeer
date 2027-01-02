@@ -71,7 +71,7 @@ namespace FarSeer
 
         public KeyboardView()
         {
-            Size = MinimumSize = new Size(MainW + 10 + SideW, 6 * KeyH + 5 * Gap); Margin = new Padding(0, 10, 0, 8);
+            Size = MinimumSize = new Size(MainW + 10 + SideW, 6 * KeyH + 5 * Gap); Margin = new Padding(Space.None, Space.Group, Space.None, Space.Near); Font = Fonts.Get(Fonts.Small);
             AccessibleName = "键盘上各键的用途"; AccessibleRole = AccessibleRole.Graphic;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             SetStyle(ControlStyles.Selectable, false);
@@ -146,7 +146,7 @@ namespace FarSeer
             return u.Count > 1 ? "冲突" : u.Count == 1 ? u[0].Short : Groups(k, layer) ? "编队" : "";
         }
 
-        public static Color ColorOf(KeyKind k) { return k == KeyKind.Skill ? Ui.Teal : k == KeyKind.Item ? Ui.Orange : Ui.Slate; }
+        public static Color ColorOf(KeyKind k) { return k == KeyKind.Skill ? Ui.Teal : k == KeyKind.Item ? Ui.ItemKey : Ui.Slate; }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -155,21 +155,20 @@ namespace FarSeer
             if (map == null) return;
             float sx = Width / (float)(MainW + 10 + SideW), sy = Height / (float)(6 * KeyH + 5 * Gap);
             string held = layer == 1 ? "Alt" : layer == 2 ? "Ctrl" : layer == 3 ? "Shift" : "";
-            using (var bold = new Font(Font.FontFamily, 8F, FontStyle.Bold))
-            using (var small = new Font(Font.FontFamily, 8F))
-                foreach (Key k in All)
-                {
-                    var r = Rectangle.Round(new RectangleF(k.X * sx, k.Row * (KeyH + Gap) * sy, k.W * sx, KeyH * sy));
-                    string combo = k.Vk == 0 ? "" : Combo(k.Vk, layer);
-                    var u = map[combo];
-                    Color fill = u.Count > 1 ? Ui.Red : u.Count == 1 ? ColorOf(u[0].Kind) : k.Text == held ? Ui.Ink : k.Vk == 0 || Groups(k, layer) ? Ui.Line : Color.White;
-                    Color text = u.Count > 0 || k.Text == held ? Color.White : Ui.Ink;
-                    bool now = combo.Length > 0 && combo == current;
-                    Ui.Box(g, r, 5, fill, now ? Color.FromArgb(0xFF, 0xB7, 0x03) : Color.Empty, 3);
-                    int pad = Ui.S(5);
-                    Ui.Text(g, Face(k.Text), bold, new Rectangle(r.X + pad, r.Y + Ui.S(4), r.Width - pad, bold.Height), text);
-                    Ui.Text(g, UseOf(k.Text), small, new Rectangle(r.X + pad, r.Bottom - small.Height - Ui.S(3), r.Width - pad, small.Height), text, TextFormatFlags.NoClipping);
-                }
+            Font bold = Fonts.Get(Fonts.Small, true), small = Fonts.Get(Fonts.Small);
+            foreach (Key k in All)
+            {
+                var r = Rectangle.Round(new RectangleF(k.X * sx, k.Row * (KeyH + Gap) * sy, k.W * sx, KeyH * sy));
+                string combo = k.Vk == 0 ? "" : Combo(k.Vk, layer);
+                var u = map[combo];
+                Color fill = u.Count > 1 ? Ui.Red : u.Count == 1 ? ColorOf(u[0].Kind) : k.Text == held ? Ui.Ink : k.Vk == 0 || Groups(k, layer) ? Ui.Muted : Ui.Panel;
+                Color text = u.Count > 1 || k.Text == held ? Ui.Panel : u.Count == 1 ? Ui.OnTeal : Ui.Ink;
+                bool now = combo.Length > 0 && combo == current;
+                Ui.Box(g, r, 5, fill, now ? Ui.Mark : Ui.HighContrast ? Ui.Ink : Color.Empty, now ? 3 : 1);
+                int pad = Ui.S(5);
+                Ui.Text(g, Face(k.Text), bold, new Rectangle(r.X + pad, r.Y + Ui.S(4), r.Width - pad, bold.Height), text);
+                Ui.Text(g, UseOf(k.Text), small, new Rectangle(r.X + pad, r.Bottom - small.Height - Ui.S(3), r.Width - pad, small.Height), text, TextFormatFlags.NoClipping);
+            }
         }
     }
 
@@ -178,40 +177,36 @@ namespace FarSeer
     {
         public readonly KeyboardView View = new KeyboardView();
         private readonly List<FlatButton> layers = new List<FlatButton>();
-        private readonly Label note = new Label { AutoSize = true, MaximumSize = new Size(690, 0), Margin = new Padding(0, 4, 0, 0) };
+        private readonly Label note = Blocks.Words("");
         /// <summary>用户点了关闭。窗口只隐藏，由主窗口记住。</summary>
         public event Action Dismissed = delegate { };
 
         public KeyboardForm()
         {
-            Text = "键盘预览"; Font = new Font("Microsoft YaHei UI", 9F); BackColor = Ui.Back;
+            Text = "键盘预览"; Font = Fonts.Get(Fonts.Body); BackColor = Ui.Back;
             SuspendLayout(); // 控件都放好之后再统一缩放
             FormBorderStyle = FormBorderStyle.FixedToolWindow; StartPosition = FormStartPosition.Manual; ShowInTaskbar = false;
             AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
-            var head = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-            for (int i = 0; i < KeyboardView.Layers.Length; i++)
+                        for (int i = 0; i < KeyboardView.Layers.Length; i++)
             {
                 int n = i;
                 var b = new FlatButton(KeyboardView.Layers[i], Look.Chip, () => { View.Layer = n; Mark(); }, false);
-                layers.Add(b); head.Controls.Add(b);
+                layers.Add(b);
             }
-            head.Controls.Add(Legend("技能栏", Ui.Teal, 18)); head.Controls.Add(Legend("包裹栏", Ui.Orange, 4)); head.Controls.Add(Legend("热键", Ui.Slate, 4)); head.Controls.Add(Legend("冲突", Ui.Red, 4));
-            head.Controls.Add(new Label { Text = "■", AutoSize = true, ForeColor = Ui.Line, Anchor = AnchorStyles.Left, Margin = new Padding(4, 0, 0, 0) });
-            head.Controls.Add(new Label { Text = "编队键或不能设置", AutoSize = true, ForeColor = Ui.Soft, Anchor = AnchorStyles.Left, Margin = new Padding(0) });
-            var root = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Padding = new Padding(12, 10, 12, 10) };
-            root.Controls.Add(head); root.Controls.Add(View);
-            root.Controls.Add(new Label { Text = "只供查看，请在主窗口的格子里修改。", AutoSize = true, ForeColor = Ui.Soft, Margin = new Padding(0) });
-            root.Controls.Add(note);
+            Control other = Blocks.Line(Space.Tight, Blocks.Words("■", Ui.HighContrast ? Ui.Ink : Ui.Muted), Blocks.Words("编队键或不能设置", Ui.Soft));
+            note.MaximumSize = new Size(690, 0);
+            TableLayoutPanel root = Blocks.Table(1);
+            root.Padding = new Padding(Space.Edge, Space.Group, Space.Edge, Space.Group);
+            root.Controls.Add(Blocks.Line(Space.Edge, Blocks.Line(Space.Tight, layers.ToArray()), Blocks.Line(Space.Group, Legend("技能栏", Ui.Teal), Legend("包裹栏", Ui.ItemKey), Legend("热键", Ui.Slate), Legend("冲突", Ui.Red), other)));
+            root.Controls.Add(View);
+            root.Controls.Add(Blocks.Stack(Space.Tight, Blocks.Words("只供查看，请在主窗口的格子里修改。", Ui.Soft), note));
             Controls.Add(root);
             AutoScaleDimensions = new SizeF(96F, 96F); AutoScaleMode = AutoScaleMode.Dpi;
             ResumeLayout(true);
         }
 
-        private static Label Legend(string text, Color color, int left)
-        {
-            return new Label { Text = "■ " + text, AutoSize = true, ForeColor = color, Anchor = AnchorStyles.Left, Margin = new Padding(left, 0, 0, 0) };
-        }
+        private static Label Legend(string text, Color color) { return Blocks.Words("■ " + text, color); }
 
         public void Show(KeyMap map, string selected, string profile)
         {
