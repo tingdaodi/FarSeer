@@ -22,12 +22,12 @@
 |---|---|---|
 | [**V4.0**](https://github.com/tingdaodi/FarSeer/releases/tag/v4.0.0) | **推荐多数人使用**：全新界面、键盘预览和小窗口 | 左侧导航，卡片和开关 |
 | [**V3.17**](https://github.com/tingdaodi/FarSeer/releases/tag/v3.17.0) | 想用方案直达键和一键自检，习惯传统样式 | 顶部标签，分为四页 |
-| [**V3.16**](https://github.com/tingdaodi/FarSeer/releases/tag/v3.16.0) | 习惯单页界面，想要用得最久的稳定版 | 单页，所有设置在一个窗口里 |
+| [**V3.16.1**](https://github.com/tingdaodi/FarSeer/releases/tag/v3.16.1) | 习惯单页界面，想要用得最久的稳定版 | 单页，所有设置在一个窗口里 |
 
 - 版本号带 `alpha`、`beta`、`rc` 的是预发布版，可以使用，但可能还有问题，见[版本规范](docs/versioning.md)。
 - 各版本的设置通用，可以随时更换。V3.16 不认识直达键，在 V3.16 里保存设置后，直达键要重新设。
-- V3.16 有一个已知问题：全屏游戏最小化后的几秒内，按键可能被误拦。V3.17 起已修复。
-- 本页和使用说明按 V4.0 编写。使用旧版时，请看 [V3.16 的说明](https://github.com/tingdaodi/FarSeer/blob/v3.16.0/docs/usage.md)或 [V3.17 的说明](https://github.com/tingdaodi/FarSeer/blob/v3.17.0/docs/usage.md)。
+- 还在用 V3.16.0 的，建议换成 V3.16.1：修复了全屏游戏最小化后的几秒内，按键被误拦的问题。
+- 本页和使用说明按 V4.0 编写。使用旧版时，请看 [V3.16 的说明](https://github.com/tingdaodi/FarSeer/blob/v3.16.1/docs/usage.md)或 [V3.17 的说明](https://github.com/tingdaodi/FarSeer/blob/v3.17.0/docs/usage.md)。
 - 更早的版本以 V3.16 的界面为准，各版变化见[更新日志](CHANGELOG.md)。
 
 ### 小窗口
