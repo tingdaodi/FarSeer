@@ -48,7 +48,8 @@ namespace FarSeer
             return new FlatButton(text, Look.Text, () =>
             {
                 // 交给资源管理器打开：本工具以管理员身份运行时，浏览器也不会跟着拿到管理员权限。
-                try { using (Process.Start("explorer.exe", url)) { } }
+                // 写完整路径，以免运行到别处的同名程序。
+                try { using (Process.Start(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), url)) { } }
                 catch (System.ComponentModel.Win32Exception ex) { Tell(this, "打不开浏览器", ex.Message + "\n" + url, true); }
             }) { MinimumSize = new Size(0, 24), Cursor = Cursors.Hand, AccessibleRole = AccessibleRole.Link };
         }

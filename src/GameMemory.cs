@@ -614,7 +614,8 @@ namespace FarSeer
 
         private void EnlargeEarly(int game)
         {
-            EnterDebug();
+            try { EnterDebug(game); }
+            catch (InvalidOperationException) { return; } // 游戏已退出
             for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < 60; Thread.Sleep(3))
             {
                 try
@@ -643,8 +644,9 @@ namespace FarSeer
             }
         }
 
-        private void EnterDebug()
+        private void EnterDebug(int game)
         {
+            if (Launcher.HandleOf(game) != IntPtr.Zero) return; // 启动游戏时已经拿到句柄，用不上这个权限
             if (debugEnabled) return; // 管理员才有这个权限；没有也先试试能否直接打开
             try { Process.EnterDebugMode(); debugEnabled = true; }
             catch (Win32Exception) { }
@@ -655,7 +657,7 @@ namespace FarSeer
             needsAdmin = written = false;
             try
             {
-                EnterDebug();
+                EnterDebug(pid);
                 using (IGame game = Open(pid))
                 {
                     uint module = game.FindGameDll();

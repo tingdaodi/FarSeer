@@ -1,4 +1,8 @@
 using System.Reflection;
+using System.Runtime.InteropServices;
+
+// 系统 DLL 只从 System32 加载，不找程序所在的文件夹，以免加载到别人放的同名文件。
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
 [assembly: AssemblyTitle("FarSeer 先知 - 魔兽争霸3 单机改键与画面助手")]
 [assembly: AssemblyProduct("FarSeer")]
