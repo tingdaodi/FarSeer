@@ -8,11 +8,49 @@
 
 *A small open-source hotkey and display helper for single-player Warcraft III: The Frozen Throne on Windows.*
 
-![FarSeer 主界面](docs/screenshot.png)
+![FarSeer V3.17 主界面](docs/screenshot.png)
+
+*V3.17 的键位页。[V3.16 稳定版](#版本选择)是单页界面。*
 
 > [!WARNING]
 > **仅供单机和本地游戏使用，请勿用于联机对战。**
 > 视野高度、宽屏修正、开全图和修复文字重叠会修改运行中的游戏内存，可能违反游戏的用户协议。请自行判断，风险自负。
+
+## 版本选择
+
+| 版本 | 适合 | 界面 |
+|---|---|---|
+| [**V3.16**](https://github.com/tingdaodi/FarSeer/releases/tag/v3.16.0) | 想要**稳定**，推荐多数人使用 | 单页，所有设置在一个窗口里 |
+| [**V3.17**](https://github.com/tingdaodi/FarSeer/releases/tag/v3.17.0) | 想用**新界面**、方案直达键和一键自检 | 分为键位、画面、功能、工具四页 |
+
+- 两个版本的设置通用，可以随时更换。V3.16 不认识直达键，在 V3.16 里保存设置后，直达键要重新设。
+- V3.16 有一个已知问题：全屏游戏最小化后的几秒内，按键可能被误拦。V3.17 已修复。
+- 本页和使用说明按 V3.17 编写。使用 V3.16 时，请看 [V3.16 的说明](https://github.com/tingdaodi/FarSeer/blob/v3.16.0/docs/usage.md)。
+- 更早的版本以 V3.16 的界面为准，各版变化见[更新日志](CHANGELOG.md)。
+
+<details>
+<summary><b>V3.16 界面截图</b></summary>
+
+![V3.16 界面](docs/screenshots/v3.16.png)
+
+</details>
+
+<details>
+<summary><b>V3.17 其他三页截图</b></summary>
+
+**画面**
+
+![V3.17 画面页](docs/screenshots/v3.17-display.png)
+
+**功能**
+
+![V3.17 功能页](docs/screenshots/v3.17-options.png)
+
+**工具**
+
+![V3.17 工具页](docs/screenshots/v3.17-tools.png)
+
+</details>
 
 ## 为什么做这个工具
 
@@ -48,7 +86,7 @@
 
 ### 下载
 
-到 [Releases](https://github.com/tingdaodi/FarSeer/releases) 下载 `FarSeer.exe`，放进一个单独的文件夹就能用，不需要安装。设置会保存在同一个文件夹的 `config.json` 里。
+到 [Releases](https://github.com/tingdaodi/FarSeer/releases) 下载 `FarSeer.exe`（选哪一版见[版本选择](#版本选择)），放进一个单独的文件夹就能用，不需要安装。设置会保存在同一个文件夹的 `config.json` 里。
 
 程序没有数字签名，Windows 或杀毒软件可能会提示风险。运行前可以核对校验值，和发布页上的 SHA-256 一致，说明文件没有被改过：
 
