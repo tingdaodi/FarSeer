@@ -42,6 +42,7 @@ namespace FarSeer
             Console.OutputEncoding = System.Text.Encoding.UTF8;
             Keys_(); Grid(); Items(); ChatAndToggle(); Learn(); Misc(); Smart(); Profiles(); Resolution(); ConfigFile(); View(); Launch(); Icons(); FontTests.Run(Eq); ClickTests.Run(Eq);
             if (args.Contains("--e2e")) E2E.Run(Eq);
+            TrayTests.Run(Eq); // 会打开菜单，放在最后，以免影响上面测试窗口的焦点
             Console.WriteLine("passed " + passed + ", failed " + failed);
             return failed == 0 ? 0 : 1;
         }

@@ -94,7 +94,7 @@ namespace FarSeer
         public MainForm(Runtime runtime, GameView view, Config config, string configPath)
         {
             this.runtime = runtime; this.view = view; this.config = config; this.configPath = configPath;
-            Text = "FarSeer 先知 V3.13 - 魔兽争霸3 单机改键与画面助手";
+            Text = "FarSeer 先知 " + AppInfo.Version + " - 魔兽争霸3 单机改键与画面助手";
             Font = new Font("Microsoft YaHei UI", 9F);
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -229,12 +229,44 @@ namespace FarSeer
             root.SetColumnSpan(buttons, 2);
             Controls.Add(root);
 
-            var menu = new ContextMenuStrip();
-            menu.Items.Add("打开设置", null, delegate { ShowWindow(); });
-            menu.Items.Add("退出", null, delegate { Close(); });
-            tray.ContextMenuStrip = menu;
+            tray.ContextMenuStrip = TrayMenu();
             tray.DoubleClick += delegate { ShowWindow(); };
             tray.Visible = true;
+        }
+
+        /// <summary>托盘右键菜单。每次打开前按当前状态更新。</summary>
+        internal ContextMenuStrip TrayMenu()
+        {
+            var menu = new ContextMenuStrip();
+            var open = menu.Items.Add("打开设置", null, delegate { ShowWindow(); });
+            open.Font = new Font(open.Font, FontStyle.Bold); // 与双击托盘图标相同
+            var launch = menu.Items.Add("启动游戏", null, delegate { LaunchGame(); });
+            menu.Items.Add(new ToolStripSeparator());
+            var pause = new ToolStripMenuItem("暂停改键", null, delegate { runtime.Engine.ToggleBypassed(runtime.Engine.ToggleVk, false); UpdateStatus(); });
+            var profile = new ToolStripMenuItem("切换方案");
+            menu.Items.Add(pause);
+            menu.Items.Add(profile);
+            menu.Items.Add(new ToolStripSeparator());
+            var about = menu.Items.Add("关于 FarSeer 先知", null, delegate { using (var f = new AboutForm(config.Icon)) f.ShowDialog(this); });
+            menu.Items.Add("退出", null, delegate { Close(); });
+
+            menu.Opening += delegate
+            {
+                bool free = IsWindowEnabled(Handle); // 正开着别的对话框时，只留下不会冲突的几项
+                launch.Enabled = free && !GameRunning();
+                about.Enabled = free;
+                pause.Text = runtime.Engine.On && !runtime.Engine.Chat ? "暂停改键" : "开启改键";
+                pause.ShortcutKeyDisplayString = config.ToggleKey;
+                profile.Visible = config.Profiles.Count > 1;
+                profile.Enabled = free;
+                while (profile.DropDownItems.Count > 0) profile.DropDownItems[0].Dispose();
+                foreach (Profile p in config.Profiles)
+                {
+                    string name = p.Name;
+                    profile.DropDownItems.Add(new ToolStripMenuItem(name.Replace("&", "&&"), null, delegate { SwitchFromUi(name); }) { Checked = name == config.ActiveProfile });
+                }
+            };
+            return menu;
         }
 
         private static TableLayoutPanel Cells(int cols, int rows, int width)
@@ -624,6 +656,8 @@ namespace FarSeer
 
         [DllImport("user32.dll")]
         private static extern bool DestroyIcon(IntPtr h);
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowEnabled(IntPtr h);
 
         private bool ChangeIcon(string name)
         {
