@@ -445,7 +445,7 @@ namespace FarSeer
                 if (m.Msg == 0x200) hover = PointToClient(Cursor.Position); // 与游戏一样：移动时读实时位置
                 if (m.Msg == 0x201)
                 {
-                    if (Math.Abs(hover.X - (short)(m.LParam.ToInt64() & 0xFFFF)) > 3) lock (Log) Log.Add("MISS");
+                    if (Math.Abs(hover.X - (short)(m.LParam.ToInt64() & 0xFFFF)) > 3) lock (Log) Log.Add("MISS:" + (hover.X - (short)(m.LParam.ToInt64() & 0xFFFF)) + "," + (hover.Y - (short)(m.LParam.ToInt64() >> 16)));
                     int l = unchecked((int)m.LParam.ToInt64());
                     double x = (short)(l & 0xFFFF) / (double)ClientSize.Width, y = (short)(l >> 16) / (double)ClientSize.Height;
                     lock (Log) Log.Add("C" + Math.Round((x - 0.796) / 0.164 * 3) + "," + Math.Round((y - 0.812) / 0.146 * 2));
@@ -566,6 +566,25 @@ namespace FarSeer
                     if (realMouse > 0) Console.WriteLine("SKIP e2e cursor restored：测试期间有人动了鼠标");
                     else eq(before.X + "," + before.Y, after.X + "," + after.Y, "e2e cursor restored");
                     Tap(0x1B); game.Take();
+
+                    // 系统太忙时，迟到的移动会在放回之后又把指针带到格子旁边。这里直接制造这种情况。
+                    Point cellE = game.PointToScreen(new Point((int)(1000 * (0.796 + 0.164 * 2 / 3)) + 6, (int)(750 * (0.812 + 0.146)) - 6));
+                    foreach (int late in new[] { 5, 25, 50 })
+                    {
+                        Native.SetCursorPos(before.X, before.Y); Thread.Sleep(50); game.Take();
+                        var drag = new Thread(() =>
+                        {
+                            for (int n = 0; n < 500; n++) { lock (game.Log) if (game.Log.Any(s => s.StartsWith("C"))) break; Thread.Sleep(1); }
+                            Thread.Sleep(late); Native.SetCursorPos(cellE.X, cellE.Y);
+                        }) { IsBackground = true };
+                        drag.Start(); Tap('E'); drag.Join(); Thread.Sleep(40); game.Take();
+                        Native.GetCursorPos(out after);
+                        if (realMouse > 0) Console.WriteLine("SKIP e2e late move：测试期间有人动了鼠标");
+                        else eq(before.X + "," + before.Y, after.X + "," + after.Y, "e2e pointer brought back after a late move, ms=" + late);
+                    }
+                    Native.SetCursorPos(cellE.X, cellE.Y); Thread.Sleep(120); Native.GetCursorPos(out after); // 过后自己移过去，不得再拉回
+                    if (realMouse == 0) eq(cellE.X + "," + cellE.Y, after.X + "," + after.Y, "e2e pointer free to visit the cell later");
+                    Native.SetCursorPos(before.X, before.Y); Thread.Sleep(50); game.Take();
 
                     // 压力测试：持续晃动鼠标的同时按键，点击必须仍然落在正确的格子。
                     bool stop = false;
