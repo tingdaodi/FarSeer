@@ -48,6 +48,7 @@ namespace FarSeer
 
     internal sealed class MainForm : Form
     {
+        private const string SaveText = "保存并应用";
         private const string GameplayKey = @"Software\Blizzard Entertainment\Warcraft III\Gameplay";
 
         private readonly Runtime runtime;
@@ -78,7 +79,7 @@ namespace FarSeer
         private readonly NumericUpDown delay = new NumericUpDown { Minimum = 5, Maximum = 100, Dock = DockStyle.Fill };
         private readonly Label status = new Label { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(8) };
         private readonly Button admin = MakeButton("以管理员身份重启");
-        private readonly Button calibrate = MakeButton("校准技能栏位置");
+        private readonly Button calibrate = MakeButton("校准格子位置"), save = MakeButton(SaveText);
         private readonly NotifyIcon tray = new NotifyIcon();
         private readonly Timer timer = new Timer { Interval = 250 };
         private readonly Timer wheelTimer = new Timer { Interval = 120 }; // 连续滚动时合并成一次写入
@@ -88,8 +89,15 @@ namespace FarSeer
         private readonly Dictionary<Color, Icon> icons = new Dictionary<Color, Icon>(); // 当前图标在各状态下的托盘图标
         private Color stateColor = Color.Gray;
         private Icon windowIcon;
+        private readonly Timer savedTimer = new Timer { Interval = 2000 }; // 保存成功后按钮上的提示显示多久
+        private TableLayoutPanel root;
         private double firstX, firstY;
-        private int calibrationStep;
+        private int calibrationStep; // 0 没在校准；1、2 是技能栏的左上、右下格；3、4 是包裹栏的
+        private bool savedBars;      // “游戏自带的常显血条”上次读到或写入的值，它存在注册表，不在 config 里
+        private bool closing;        // 已经问过要不要保存
+
+        /// <summary>有未保存的修改时询问是否保存。测试时替换，以免弹窗。</summary>
+        internal Func<DialogResult> AskSave;
 
         public MainForm(Runtime runtime, GameView view, Config config, string configPath)
         {
@@ -104,16 +112,18 @@ namespace FarSeer
             StartPosition = FormStartPosition.CenterScreen;
 
             if (string.IsNullOrEmpty(config.GamePath)) config.GamePath = Launcher.Detect();
+            AskSave = () => MessageBox.Show(this, "有未保存的修改，要保存吗？", "FarSeer 先知", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
             BuildLayout();
             ShowGame();
+            savedBars = ReadNativeBars();
             LoadToUi(config);
             RefreshIcon();
-            nativeBars.Checked = ReadNativeBars();
 
             runtime.Calibrated += (x, y) => BeginInvoke((Action)(() => OnCalibrated(x, y)));
             runtime.ProfileRequested += () => BeginInvoke((Action)NextProfileFromGame);
             runtime.HeightRequested += n => BeginInvoke((Action)(() => OnWheel(n)));
             wheelTimer.Tick += delegate { wheelTimer.Stop(); ApplyWheel(); };
+            savedTimer.Tick += delegate { savedTimer.Stop(); save.Text = SaveText; };
             timer.Tick += delegate { UpdateStatus(); };
             timer.Start();
             UpdateStatus();
@@ -128,7 +138,7 @@ namespace FarSeer
         private void BuildLayout()
         {
             var tip = new ToolTip();
-            var root = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Padding = new Padding(10) };
+            root = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Padding = new Padding(10) };
             root.Controls.Add(status, 0, 0);
             root.SetColumnSpan(status, 2);
 
@@ -171,8 +181,9 @@ namespace FarSeer
             for (int i = 0; i < 6; i++) { items[i] = new KeyBox(); it.Controls.Add(Cell("第 " + (i + 1) + " 格", items[i], smartItems[i]), i % 2, i / 2); }
             root.Controls.Add(Group("包裹栏", it), 1, 3);
 
-            var opt = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-            opt.Controls.AddRange(new Control[] { nativeBars, holdAlly, holdEnemy, blockWin, lockMouse, learn, startPaused, sound, revealMap, fixText });
+            var opt = new TableLayoutPanel { AutoSize = true, ColumnCount = 2 }; // 左列放文字长的
+            var options = new Control[] { nativeBars, holdAlly, learn, holdEnemy, startPaused, blockWin, sound, lockMouse };
+            for (int i = 0; i < options.Length; i++) opt.Controls.Add(options[i], i % 2, i / 2);
             tip.SetToolTip(fixText, "文字看多了以后，会叠在一起或变成别的字，这是游戏自身的错误：字库缓存太小。\n必须用“启动游戏”进入才完整生效。\n会修改运行中的游戏内存，其中扩大字库的部分到退出游戏为止，不随本工具关闭还原。");
             tip.SetToolTip(revealMap, "勾选并保存后，用“启动游戏”进入，每张新地图开局就是全图，不用输入秘籍。\n正在玩的这一局不会变，可以按全图秘籍热键；读取旧存档时以存档为准。\n只用于单人：联机时会和其他玩家不同步而掉线。");
             root.Controls.Add(Group("功能", opt), 0, 4);
@@ -186,8 +197,11 @@ namespace FarSeer
             keys.Controls.Add(Cell("全图秘籍(单人)", cheat), 1, 2);
             root.Controls.Add(Group("热键", keys), 1, 4);
 
-            var vp = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-            foreach (Control c in new Control[] { viewOn, viewHeight, viewWheel, wideFix, viewStatus }) { c.Anchor = AnchorStyles.Left; vp.Controls.Add(c); }
+            var vp = new TableLayoutPanel { AutoSize = true, ColumnCount = 2 };
+            vp.Controls.Add(Row(viewOn, viewHeight, viewWheel, wideFix), 0, 0);
+            vp.Controls.Add(Row(revealMap, fixText), 0, 1);
+            vp.Controls.Add(viewStatus, 1, 0);
+            vp.SetRowSpan(viewStatus, 2);
             tip.SetToolTip(viewOn, "用“启动游戏”进入后自动生效，不受右边的滚轮开关影响。\n在这里改数字并保存后，回到游戏一两秒镜头会自动移过去。\n地图自己设定镜头时以地图为准。");
             tip.SetToolTip(viewWheel, "勾选后，在游戏里按住 Ctrl 滚动滚轮可直接调节：向前拉近，向后拉远，每格 100。\n不勾选时，按住 Ctrl 滚动滚轮不起作用，防止误触。");
             viewOn.CheckedChanged += delegate { viewWheel.Enabled = viewOn.Checked; };
@@ -198,22 +212,23 @@ namespace FarSeer
             root.SetColumnSpan(viewGroup, 2);
 
             var buttons = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Right };
-            var save = MakeButton("保存并应用");
             save.Click += delegate { SaveFromUi(); };
             var defaults = MakeButton("恢复默认键位");
             defaults.Click += delegate
             {
-                var d = new Config { GridLeft = config.GridLeft, GridTop = config.GridTop, GridRight = config.GridRight, GridBottom = config.GridBottom,
-                    ViewHeightOn = viewOn.Checked, ViewHeight = (int)viewHeight.Value, ViewWheel = viewWheel.Checked, WideFix = wideFix.Checked, RevealMap = revealMap.Checked, FixText = fixText.Checked };
-                LoadToUi(d);
+                var d = new Config(); // 只取键位，其他设置保持界面上现在的样子
+                for (int i = 0; i < 12; i++) grid[i].Text = d.Grid[i];
+                for (int i = 0; i < 6; i++) items[i].Text = d.Items[i];
+                toggle.Text = d.ToggleKey; ally.Text = d.AllyBarKey; enemy.Text = d.EnemyBarKey;
+                nextProfile.Text = d.NextProfileKey; cheat.Text = d.CheatKey;
             };
+            tip.SetToolTip(defaults, "只恢复技能栏、包裹栏和热键的按键，其他设置不变。\n点“保存并应用”后才生效。");
             var copy = MakeButton("复制诊断信息");
             copy.Click += delegate
             {
-                string d = runtime.Diagnostics();
-                try { Clipboard.SetText(d.Length == 0 ? "（还没有记录：请先进入游戏试几次）" : d); }
+                try { Clipboard.SetText(Report.Build(config, view.Status, runtime.NeedsAdmin, runtime.Diagnostics())); }
                 catch (ExternalException ex) { MessageBox.Show(this, "复制失败，请再试一次：" + ex.Message, "FarSeer 先知"); return; }
-                MessageBox.Show(this, "已复制最近的动作记录，可以直接粘贴。\n内容只有改键动作的执行结果，不包含聊天或其它按键。", "FarSeer 先知");
+                MessageBox.Show(this, "已复制，可以直接粘贴。\n内容是工具、系统和游戏的版本，功能开关，以及最近改键动作的执行结果。\n不包含聊天、其他按键和文件路径。", "FarSeer 先知");
             };
             var resolution = MakeButton("分辨率");
             resolution.Click += delegate { EditResolution(); };
@@ -221,7 +236,7 @@ namespace FarSeer
             gameFont.Click += delegate { EditFont(); };
             var change = MakeButton("更换图标");
             change.Click += delegate { using (var f = new IconForm(config.Icon, ChangeIcon)) f.ShowDialog(this); };
-            calibrate.Click += delegate { ToggleCalibration(); };
+            calibrate.Click += delegate { ToggleCalibration(); if (calibrationStep == 1) ShowCalibrationHelp(); };
             admin.Click += delegate { RestartAsAdmin(); };
             admin.Visible = false;
             buttons.Controls.AddRange(new Control[] { admin, change, copy, gameFont, resolution, calibrate, defaults, save });
@@ -269,6 +284,13 @@ namespace FarSeer
             return menu;
         }
 
+        private static Control Row(params Control[] controls)
+        {
+            var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), Anchor = AnchorStyles.Left };
+            foreach (Control c in controls) { c.Anchor = AnchorStyles.Left; row.Controls.Add(c); }
+            return row;
+        }
+
         private static TableLayoutPanel Cells(int cols, int rows, int width)
         {
             var t = new TableLayoutPanel { AutoSize = true, ColumnCount = cols, RowCount = rows };
@@ -305,6 +327,7 @@ namespace FarSeer
 
         private void LoadToUi(Config c)
         {
+            nativeBars.Checked = savedBars;
             for (int i = 0; i < 12; i++) { grid[i].Text = c.Grid[i]; smartGrid[i].Checked = c.SmartGrid[i]; }
             for (int i = 0; i < 6; i++) { items[i].Text = c.Items[i]; smartItems[i].Checked = c.SmartItems[i]; }
             nextProfile.Text = c.NextProfileKey; cheat.Text = c.CheatKey;
@@ -335,9 +358,9 @@ namespace FarSeer
             return c;
         }
 
-        private bool Dirty { get { return FromUi().ToJson() != config.ToJson(); } }
+        internal bool Dirty { get { return nativeBars.Checked != savedBars || FromUi().ToJson() != config.ToJson(); } }
 
-        private bool SaveFromUi(bool quiet = false)
+        private bool SaveFromUi()
         {
             Config c = FromUi();
             var warnings = new List<string>();
@@ -348,11 +371,13 @@ namespace FarSeer
                 return false;
             }
             if (!Apply(c)) return false;
-            try { if (nativeBars.Checked != ReadNativeBars()) WriteNativeBars(nativeBars.Checked); }
+            try { if (nativeBars.Checked != savedBars) { WriteNativeBars(nativeBars.Checked); savedBars = nativeBars.Checked; } }
             catch (Exception ex) { warnings.Add("游戏自带血条设置写入失败：" + ex.Message); }
-            if (quiet && warnings.Count == 0) return true;
-            MessageBox.Show(this, "已保存并生效。" + (warnings.Count > 0 ? "\n\n提醒：\n" + string.Join("\n", warnings) : ""),
-                "FarSeer 先知", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            save.MinimumSize = save.Size; // 换成短文字时按钮不缩小
+            save.Text = "已保存 ✓";
+            savedTimer.Stop(); savedTimer.Start();
+            if (warnings.Count > 0)
+                MessageBox.Show(this, "已保存并生效。\n\n提醒：\n" + string.Join("\n", warnings), "FarSeer 先知", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return true;
         }
 
@@ -402,7 +427,7 @@ namespace FarSeer
         private void LaunchGame()
         {
             if (GameRunning()) { MessageBox.Show(this, "游戏已经在运行。", "启动游戏"); return; }
-            if (Dirty && !SaveFromUi(true)) return; // 勾了没保存就启动，会以为已经生效
+            if (Dirty && !SaveFromUi()) return; // 勾了没保存就启动，会以为已经生效
             if (!System.IO.File.Exists(config.GamePath) && !ChooseGame()) return;
             try { view.GameStarting(Launcher.Start(config.GamePath, config.GameWindowed)); }
             catch (System.ComponentModel.Win32Exception ex)
@@ -425,12 +450,12 @@ namespace FarSeer
 
         // ---------- 方案 ----------
 
-        /// <summary>离开当前方案前处理未保存的修改。返回 false 表示用户取消。</summary>
+        /// <summary>离开当前方案或关闭窗口前处理未保存的修改。返回 false 表示用户取消，或者保存没成功。</summary>
         private bool ResolveUnsaved()
         {
             if (!Dirty) return true;
-            var r = MessageBox.Show(this, "当前方案有未保存的修改，要保存吗？", "FarSeer 先知", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-            if (r == DialogResult.Yes) return SaveFromUi(true);
+            DialogResult r = AskSave();
+            if (r == DialogResult.Yes) return SaveFromUi();
             return r == DialogResult.No;
         }
 
@@ -597,38 +622,50 @@ namespace FarSeer
                 k.SetValue("healthbars", on ? 1 : 0, RegistryValueKind.DWord);
         }
 
-        private void ToggleCalibration()
+        internal void ToggleCalibration()
         {
             calibrationStep = calibrationStep == 0 ? 1 : 0;
             runtime.Engine.Calibrating = calibrationStep != 0;
-            calibrate.Text = calibrationStep == 0 ? "校准技能栏位置" : "取消校准";
-            if (calibrationStep == 1)
-                MessageBox.Show(this, "切回游戏并选中一个英雄，然后：\n\n"
-                    + "1. 鼠标指向技能栏【左上角】那一格的正中，按 Insert\n"
-                    + "2. 鼠标指向技能栏【右下角】那一格的正中，再按 Insert\n\n"
-                    + "每次记录都会响一声。完成后开启改键，按 Ctrl+Insert 可让鼠标依次走过 12 个技能格和 6 个包裹格来检查（不会点击）。",
-                    "校准技能栏位置");
+            calibrate.Text = calibrationStep == 0 ? "校准格子位置" : "取消校准";
         }
 
-        private void OnCalibrated(double x, double y)
+        private void ShowCalibrationHelp()
+        {
+            MessageBox.Show(this, "切回游戏并选中一个带包裹的英雄，然后依次用鼠标指向下面四格的正中，每指好一格按一次 Insert：\n\n"
+                + "1. 技能栏【左上角】那一格\n"
+                + "2. 技能栏【右下角】那一格\n"
+                + "3. 包裹栏【左上角】那一格\n"
+                + "4. 包裹栏【右下角】那一格\n\n"
+                + "每次记录都会响一声。第 2 步后技能栏已经保存，不需要校准包裹栏时，可以回到这里点“取消校准”。\n"
+                + "位置不合理时会响警告音，请从这一栏的左上角重新开始。\n\n"
+                + "完成后开启改键，按 Ctrl+Insert 可让鼠标依次走过 12 个技能格和 6 个包裹格来检查（不会点击）。",
+                "校准格子位置");
+        }
+
+        internal void OnCalibrated(double x, double y)
         {
             if (calibrationStep == 0) return;
-            if (calibrationStep == 1)
+            if (calibrationStep == 1 || calibrationStep == 3)
             {
-                firstX = x; firstY = y; calibrationStep = 2;
+                firstX = x; firstY = y; calibrationStep++;
                 System.Media.SystemSounds.Beep.Play();
                 return;
             }
+            bool bag = calibrationStep == 4;
             Config c = config.Clone();
-            c.GridLeft = firstX; c.GridTop = firstY; c.GridRight = x; c.GridBottom = y;
-            if (c.Validate(null).Count > 0)
+            if (bag) { c.ItemLeft = firstX; c.ItemTop = firstY; c.ItemRight = x; c.ItemBottom = y; }
+            else { c.GridLeft = firstX; c.GridTop = firstY; c.GridRight = x; c.GridBottom = y; }
+            // 包裹栏实际约为 0.05 × 0.13；差得太小说明两次指的是同一列或同一行。
+            if (c.Validate(null).Count > 0 || bag && (x - firstX < 0.02 || y - firstY < 0.05))
             {
-                calibrationStep = 1; // 位置不合理，从第一步重来
+                calibrationStep = bag ? 3 : 1; // 位置不合理，这一栏重来
                 System.Media.SystemSounds.Hand.Play();
                 return;
             }
-            if (Apply(c)) System.Media.SystemSounds.Asterisk.Play();
-            ToggleCalibration();
+            bool ok = Apply(c);
+            if (ok) System.Media.SystemSounds.Asterisk.Play();
+            if (ok && !bag) calibrationStep = 3;
+            else ToggleCalibration();
         }
 
         private void UpdateStatus()
@@ -639,7 +676,7 @@ namespace FarSeer
             string text; Color color;
             bool on = runtime.Engine.On;
             if (runtime.NeedsAdmin) { text = "游戏以管理员身份运行，改键无法生效，请点“以管理员身份重启”"; color = Color.Firebrick; }
-            else if (calibrationStep > 0) { text = "校准中：请在游戏里指向" + (calibrationStep == 1 ? "左上角" : "右下角") + "格子按 Insert"; color = Color.DarkOrange; }
+            else if (calibrationStep > 0) { text = "校准中：请在游戏里指向" + (calibrationStep < 3 ? "技能栏" : "包裹栏") + (calibrationStep % 2 == 1 ? "左上角" : "右下角") + "格子按 Insert"; color = Color.DarkOrange; }
             else if (!on) { text = "改键已暂停，进入游戏地图后按 " + config.ToggleKey + " 开启"; color = Color.Gray; }
             else if (runtime.Engine.Chat) { text = "聊天中，改键暂停（误判时按 " + config.ToggleKey + " 恢复）"; color = Color.DarkOrange; }
             else { text = "改键已开启（" + config.ActiveProfile + "），按 " + config.ToggleKey + " 暂停"; color = Color.ForestGreen; }
@@ -706,10 +743,12 @@ namespace FarSeer
 
         private void RestartAsAdmin()
         {
+            if (!ResolveUnsaved()) return; // 先问，否则新旧两个实例会同时开着
             try
             {
                 Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--wait " + Process.GetCurrentProcess().Id)
                 { Verb = "runas", UseShellExecute = true });
+                closing = true;
                 Close();
             }
             catch (System.ComponentModel.Win32Exception) { } // 用户在系统提示中选择了“否”
@@ -723,9 +762,38 @@ namespace FarSeer
             if (WindowState == FormWindowState.Minimized) Hide();
         }
 
+        /// <summary>内容比屏幕高时固定窗口大小并出现滚动条，否则窗口大小跟随内容。</summary>
+        internal void FitTo(Rectangle area)
+        {
+            if (WindowState != FormWindowState.Normal) return;
+            Size want = SizeFromClientSize(root.Size);
+            bool tall = want.Height > area.Height;
+            if (!tall && AutoSize) return;
+            AutoSize = !tall; AutoScroll = tall;
+            if (tall) Size = new Size(Math.Min(want.Width + SystemInformation.VerticalScrollBarWidth, area.Width), area.Height);
+            Location = new Point(Math.Max(area.Left, Math.Min(Left, area.Right - Width)), Math.Max(area.Top, Math.Min(Top, area.Bottom - Height)));
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            FitTo(Screen.FromControl(this).WorkingArea);
+            root.SizeChanged += delegate { FitTo(Screen.FromControl(this).WorkingArea); };
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (!closing && e.CloseReason == CloseReason.UserClosing && Dirty) // 关机时不问，以免挡住关机
+            {
+                if (!Visible) ShowWindow(); // 从托盘退出时，先让人看到改了什么
+                if (!ResolveUnsaved()) e.Cancel = true;
+            }
+            base.OnFormClosing(e);
+        }
+
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            timer.Stop(); wheelTimer.Stop();
+            timer.Stop(); wheelTimer.Stop(); savedTimer.Stop();
             tray.Visible = false;
             tray.Dispose();
             base.OnFormClosed(e);
