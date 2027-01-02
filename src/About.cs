@@ -9,7 +9,10 @@ namespace FarSeer
     internal static class AppInfo
     {
         public const string Home = "https://github.com/tingdaodi/FarSeer";
-        public static readonly string Version = "V" + typeof(AppInfo).Assembly.GetName().Version.ToString(2);
+        public static readonly string Version = Show(typeof(AppInfo).Assembly.GetName().Version);
+
+        /// <summary>修复版显示三位，例如 V3.16.1；第三位是 0 时省略。</summary>
+        internal static string Show(System.Version v) { return "V" + v.ToString(v.Build > 0 ? 3 : 2); }
     }
 
     /// <summary>“关于”窗口。本工具自己不联网，链接都交给浏览器打开。</summary>

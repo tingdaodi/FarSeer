@@ -20,7 +20,8 @@ namespace FarSeer
         private static void Menu(Action<object, object, string> eq)
         {
             var v = typeof(AppInfo).Assembly.GetName().Version;
-            eq("V" + v.Major + "." + v.Minor, AppInfo.Version, "version text");
+            eq("V" + v.Major + "." + v.Minor + (v.Build > 0 ? "." + v.Build : ""), AppInfo.Version, "version text");
+            eq("V3.16,V3.16.1,V4.0", AppInfo.Show(new Version(3, 16, 0, 0)) + "," + AppInfo.Show(new Version(3, 16, 1, 0)) + "," + AppInfo.Show(new Version(4, 0)), "fix versions show three parts");
 
             string path = Path.Combine(Path.GetTempPath(), "FarSeer.tray." + Guid.NewGuid().ToString("N") + ".json");
             var c = new Config { Version = 3, Sound = false, StartPaused = true, GamePath = @"C:\none\War3.exe" };
