@@ -380,7 +380,7 @@ namespace FarSeer
                     new ActionRow("诊断信息", "反馈问题时附上。不含聊天、其他按键和文件路径", copy)),
                 new Card(Blocks.Head("程序"), Blocks.Grid(2, 2 * Space.Edge,
                     new ActionRow("更换图标", "窗口、任务栏和托盘，共 5 款", new FlatButton("选择", Look.Plain, () => { using (var f = new IconForm(config.Icon, ChangeIcon)) f.ShowDialog(this); })),
-                    new ActionRow("小窗口风格", "固定或从托盘弹出时的样子，共 3 款", new FlatButton("选择", Look.Plain, () => { using (var f = new MiniStyleForm(config.MiniStyle, ChooseMiniStyle)) f.ShowDialog(this); }))),
+                    new ActionRow("小窗口风格", "固定或从托盘弹出时的样子，共 4 款", new FlatButton("选择", Look.Plain, () => { using (var f = new MiniStyleForm(config.MiniStyle, ChooseMiniStyle)) f.ShowDialog(this); }))),
                     new ActionRow("关于", "版本号、使用说明和反馈地址", new FlatButton("查看", Look.Plain, ShowAbout))));
         }
 

@@ -208,13 +208,13 @@ namespace FarSeer
             eq(c2.Validate(null).Count > 0, new KeyMap(c2).Clash("Alt+Q"), "clash agrees with the check before saving");
         }
 
-        /// <summary>小窗口：三种风格在各种状态下都放得下，操作和主窗口一致，固定和位置会记住。</summary>
+        /// <summary>小窗口：各种风格在各种状态下都放得下，操作和主窗口一致，固定和位置会记住。</summary>
         private static void Mini(Action<object, object, string> eq)
         {
             Func<Rectangle[]> areas = MiniForm.Areas;
             var area = new Rectangle(-9000, -9000, 1920, 1040);
             MiniForm.Areas = () => new[] { area }; // 不出现在屏幕上
-            try { MiniLooks(eq); MiniUse(eq, area); }
+            try { MiniLooks(eq); MiniUse(eq, area); MiniRing(eq); }
             finally { MiniForm.Areas = areas; }
 
             var screen = new Rectangle(0, 0, 1920, 1040); var all = new[] { screen, new Rectangle(1920, 0, 1000, 1000) }; var size = new Size(300, 150); int n = Ui.S(12);
@@ -250,6 +250,7 @@ namespace FarSeer
                                     string at = style + " " + mood + " " + game + " " + names.Length + " " + key;
                                     MiniButton[] b = f.Controls.OfType<MiniButton>().ToArray();
                                     eq(true, b.All(x => f.ClientRectangle.Contains(x.Bounds)), "mini buttons inside: " + at);
+                                    if (style == "Ring" && !Ui.HighContrast) eq(true, b.All(x => Corners(x.Bounds).All(p => Math.Pow(p.X - f.Width / 2.0, 2) + Math.Pow(p.Y - f.Height / 2.0, 2) <= Math.Pow(Ui.S(101), 2))), "mini buttons inside the ring: " + at);
                                     eq(false, b.Any(x => b.Any(y => x != y && x.Bounds.IntersectsWith(y.Bounds))), "mini buttons apart: " + at);
                                     eq(false, b.Any(x => x.Bounds.IntersectsWith(f.TitleAt) || x.Bounds.IntersectsWith(f.HintAt)), "mini words not covered: " + at);
                                     eq(true, b.All(x => x.AccessibleName.Length > 0), "mini buttons named: " + at);
@@ -269,6 +270,39 @@ namespace FarSeer
                     foreach (Color m in c.Moods) Contrast(eq, m, back, 3, "mini state " + style);
                 }
                 Contrast(eq, c.Edge, c.Bottom, 3, "mini button edge " + style);
+            }
+        }
+
+        private static Point[] Corners(Rectangle r) { return new[] { r.Location, new Point(r.Right, r.Top), new Point(r.Left, r.Bottom), new Point(r.Right, r.Bottom) }; }
+
+        /// <summary>星环：弧和方案对得上，点弧切换，拖动不算点。</summary>
+        private static void MiniRing(Action<object, object, string> eq)
+        {
+            With((form, runtime, path) =>
+            {
+                foreach (string name in new[] { "乙", "丙", "丁" }) { form.AskName = (title, old, copy) => new MainForm.NameAnswer { Name = name }; form.NewProfile(); }
+                form.ChooseMiniStyle("Ring"); form.GoMini();
+                MiniForm f = form.Mini; int c = f.Width / 2, r = Ui.S(108);
+                Func<int, Point> on = i => new Point(new[] { c, c + r, c, c - r }[i], new[] { c - r, c, c + r, c }[i]); // 上、右、下、左
+                eq("0,1,2,3,-1,-1", string.Join(",", Enumerable.Range(0, 4).Select(i => f.ArcAt(on(i)))) + "," + f.ArcAt(new Point(c, c)) + "," + f.ArcAt(new Point(0, 0)), "arcs run clockwise from the top");
+                eq("True,False", f.Region.IsVisible(new Point(c, c)) + "," + f.Region.IsVisible(new Point(2, 2)), "the window is round");
+                Action<int, Point> mouse = (m, p) => SendMessage(f.Handle, m, (IntPtr)(m == 0x202 ? 0 : 1), (IntPtr)(p.Y << 16 | p.X & 0xFFFF));
+                for (int i = 0; i < 4; i++)
+                {
+                    mouse(0x201, on(i)); mouse(0x202, on(i));
+                    eq(runtime.Engine.Config.Profiles[i].Name, runtime.Engine.Config.ActiveProfile, "clicking an arc picks its profile: " + i);
+                }
+                Point was = f.Location;
+                mouse(0x201, on(0)); mouse(0x200, new Point(on(0).X - 90, on(0).Y - 90)); mouse(0x202, on(0));
+                eq("丁,True", runtime.Engine.Config.ActiveProfile + "," + (f.Location != was), "dragging by the ring moves the window and keeps the profile");
+                form.ChooseMiniStyle("Bar"); eq("True,True", (form.Mini.Region == null) + "," + form.Mini.Visible, "square again in other styles");
+                form.Close();
+            });
+            foreach (int n in new[] { 1, 6, 7 })
+            {
+                PanelState s = MiniState(Mood.On, true, Health.Good, "Home", Enumerable.Range(1, n).Select(i => "方案" + i).ToArray());
+                using (var f = new MiniForm("Ring", true, () => s, new MiniActions()))
+                    eq(n == 6 ? "0,0" : n == 7 ? "-1,2" : "-1,0", f.ArcAt(new Point(f.Width / 2, Ui.S(8))) + "," + f.Controls.OfType<MiniButton>().Count(b => b.Kind == MiniKind.Prev || b.Kind == MiniKind.Next), "arcs up to six profiles, arrows beyond: " + n);
             }
         }
 
@@ -299,7 +333,7 @@ namespace FarSeer
                 form.GameRunning = () => true; form.Mini.Reload(); eq(0, form.Mini.Controls.OfType<MiniButton>().Count(b => b.Text == "启动游戏"), "cannot start the game twice from the mini window"); form.GameRunning = () => false;
 
                 MiniForm same = form.Mini; Point corner = new Point(same.Right, same.Bottom);
-                foreach (string style in new[] { "Bar", "White", "Eye" })
+                foreach (string style in new[] { "Bar", "Ring", "White", "Eye" })
                 {
                     form.ChooseMiniStyle(style);
                     eq(style + "," + style + ",True," + corner, form.Mini.Style + "," + Saved(path).MiniStyle + "," + (same == form.Mini) + "," + new Point(same.Right, same.Bottom), "style changed in place: " + style);
