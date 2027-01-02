@@ -23,7 +23,7 @@ namespace FarSeer
     }
 
     /// <summary>小窗口里的操作，由主窗口提供。</summary>
-    internal sealed class MiniActions { public Action Flip, Start, Restart, Check, Expand, Pin, Exit; public Action<string> Pick, Style; }
+    internal sealed class MiniActions { public Action Flip, Start, Restart, Check, Expand, Pin, Exit; public Action<string> Pick, Style, Size; }
 
     /// <summary>小窗口的风格。新增一种时，在这里加名称，在 MiniForm.Arrange 里加摆法。</summary>
     internal static class MiniStyle
@@ -34,6 +34,21 @@ namespace FarSeer
         public static readonly string[] Hints = { "状态最醒目", "最不挡画面", "浅色，和主窗口统一", "圆形，外圈切换方案" };
         /// <summary>不认识的名称一律当作默认风格。</summary>
         public static string Valid(string name) { return Array.IndexOf(Names, name) >= 0 ? name : Names[0]; }
+    }
+
+    /// <summary>小窗口的大小，整体等比缩放。</summary>
+    internal static class MiniSize
+    {
+        public const string Medium = "Medium";
+        public static readonly string[] Names = { "Small", Medium, "Large" }; // 名称写进 config.json
+        private static readonly string[] titles = { "小", "中", "大" };
+        private static readonly float[] zooms = { 0.85F, 1, 1.3F };
+        /// <summary>Windows 缩放不到 125% 时，“小”的文字只有约 10 像素，看不清，所以不提供。</summary>
+        public static bool Fits(string name) { return Zoom(name) >= 1 || Ui.S(100) >= 120; }
+        /// <summary>不认识的、现在不提供的，都当作“中”。</summary>
+        public static string Valid(string name) { return Array.IndexOf(Names, name) >= 0 && Fits(name) ? name : Medium; }
+        public static string Title(string name) { return titles[Array.IndexOf(Names, name)]; }
+        public static float Zoom(string name) { return zooms[Array.IndexOf(Names, name)]; }
     }
 
     /// <summary>一种风格用到的颜色。</summary>
@@ -71,15 +86,27 @@ namespace FarSeer
 
         public readonly bool Pinned;
         public string Style { get; private set; }
+        public string SizeName { get; private set; }
         /// <summary>固定时被拖到了新位置。</summary>
         public event Action Moved = delegate { };
         /// <summary>各显示器能用的范围。测试时替换，以免窗口出现在屏幕上。</summary>
         internal static Func<Rectangle[]> Areas = () => Screen.AllScreens.OrderByDescending(s => s.Primary).Select(s => s.WorkingArea).ToArray();
 
-        public MiniForm(string style, bool pinned, Func<PanelState> read, MiniActions act)
+        /// <summary>放大多少。窗口里的尺寸和字号都经过 S 和 F，所以各种风格不用分别处理。</summary>
+        private float zoom = 1;
+        internal int S(int px) { return Ui.S(px, zoom); }
+        /// <summary>字号按整数像素向下取，免得四舍五入后文字比窗口放大得多，放不下。</summary>
+        internal Font F(float size, bool strong = false)
+        {
+            float dpi = Ui.S(96);
+            return Fonts.Get(zoom == 1 ? size : (float)Math.Floor(size * zoom * dpi / 72 + 0.01) * 72 / dpi, strong);
+        }
+        internal void Block(Graphics g, Rectangle r, int radius, Color fill, Color border, int width = 1) { Ui.Box(g, r, (int)Math.Round(radius * zoom), fill, border, width); }
+
+        public MiniForm(string style, string size, bool pinned, Func<PanelState> read, MiniActions act)
         {
             this.read = read; this.act = act; Pinned = pinned;
-            Text = "FarSeer 先知"; Font = Fonts.Get(Fonts.Body); AutoScaleMode = AutoScaleMode.None;
+            Text = "FarSeer 先知"; AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; ShowInTaskbar = false; TopMost = true; KeyPreview = true;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             motion.Tick += delegate { MoveLid(); };
@@ -87,7 +114,7 @@ namespace FarSeer
             menu.Opening += delegate { FillMenu(); };
             foreach (PopupMenu m in new[] { menu, list }) { m.Opened += delegate { outside.Start(); }; m.Closed += delegate { outside.Stop(); }; }
             ContextMenuStrip = menu;
-            SetStyleName(style);
+            SetLook(style, size);
         }
 
         internal Color Ground { get { return Colors.Bottom; } }
@@ -99,9 +126,10 @@ namespace FarSeer
         internal float Lid { get { return lid; } }
         internal Color MoodColor { get { return Colors.Moods[(int)state.Mood]; } }
 
-        /// <summary>换风格，窗口尽量留在原来的位置。</summary>
-        public void SetStyleName(string style)
+        /// <summary>换风格或大小，窗口尽量留在原来的位置。</summary>
+        public void SetLook(string style, string size)
         {
+            SizeName = MiniSize.Valid(size); zoom = MiniSize.Zoom(SizeName); Font = F(Fonts.Body);
             Style = Ui.HighContrast ? MiniStyle.Names[0] : MiniStyle.Valid(style); // 高对比度模式只用一种简单的样式
             Colors = MiniColors.Of(Style); BackColor = Colors.Bottom; ForeColor = Colors.Ink;
             Rectangle was = Bounds; bool round = Region != null;
@@ -142,6 +170,7 @@ namespace FarSeer
         // ---------- 星环的外圈 ----------
 
         private const int RingSize = 232, RingRadius = 108, MostArcs = 6; // 方案再多，弧就短得不好点，改用箭头
+        private int disc; // 圆形是按多宽裁的
         private int hover = -1, pressed = -1; private string tip = ""; // 鼠标指着、按下的是第几段弧
         private bool Ring { get { return Style == "Ring"; } }
         private int Arcs { get { int n = state.Profiles.Count; return Ring && n > 1 && n <= MostArcs ? n : 0; } }
@@ -152,7 +181,7 @@ namespace FarSeer
             int n = Arcs;
             if (n == 0) return -1;
             double x = p.X - Width / 2.0, y = p.Y - Height / 2.0, far = Math.Sqrt(x * x + y * y);
-            if (far < Ui.S(RingRadius - 7) || far > Width / 2.0) return -1;
+            if (far < S(RingRadius - 7) || far > Width / 2.0) return -1;
             double turn = (Math.Atan2(x, -y) * 180 / Math.PI + 360 + 180.0 / n) % 360;
             return Math.Min(n - 1, (int)(turn * n / 360));
         }
@@ -162,17 +191,17 @@ namespace FarSeer
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var all = new RectangleF(0, 0, Width, Height);
             MiniButton.Glow(g, all, Colors.Top, Colors.Bottom);
-            float w = Width, line = Math.Max(1, Ui.S(1)), r = Ui.S(RingRadius);
+            float w = Width, line = Math.Max(1, S(1)), r = S(RingRadius);
             using (var p = new Pen(Frame, line * 2)) g.DrawEllipse(p, line, line, w - 2 * line, w - 2 * line); // 圆形窗口的边缘没有平滑，用和底色相近的线盖住
-            using (var p = new Pen(Color.FromArgb(0x24, 0x5A, 0x68), line) { DashPattern = new[] { 1F, 5F } }) { float d = Ui.S(101); g.DrawEllipse(p, w / 2 - d, w / 2 - d, 2 * d, 2 * d); }
+            using (var p = new Pen(Color.FromArgb(0x24, 0x5A, 0x68), line) { DashPattern = new[] { 1F, 5F } }) { float d = S(101); g.DrawEllipse(p, w / 2 - d, w / 2 - d, 2 * d, 2 * d); }
             var ring = new RectangleF(w / 2 - r, w / 2 - r, 2 * r, 2 * r);
             int n = Arcs;
-            if (n == 0) { using (var p = new Pen(MoodColor, Ui.S(4))) g.DrawEllipse(p, ring); return; }
+            if (n == 0) { using (var p = new Pen(MoodColor, S(4))) g.DrawEllipse(p, ring); return; }
             float gap = 5, part = 360F / n;
             for (int i = 0; i < n; i++)
             {
                 bool on = state.Profiles[i].Key == state.Active;
-                using (var p = new Pen(on ? MoodColor : i == hover && state.Free ? Colors.Icon : Colors.Edge, Ui.S(on ? 7 : 4)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                using (var p = new Pen(on ? MoodColor : i == hover && state.Free ? Colors.Icon : Colors.Edge, S(on ? 7 : 4)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                     g.DrawArc(p, ring, -90 - part / 2 + i * part + gap, part - 2 * gap);
             }
         }
@@ -203,7 +232,7 @@ namespace FarSeer
                 b.Click += delegate { if (made.Do != null) made.Do(); };
                 Controls.Add(b);
             }
-            b.Kind = kind; b.Bounds = Box(x, y, w, h); b.Text = text; b.AccessibleName = name; b.Do = click; b.Enabled = enabled; b.On = false; b.TabIndex = used.Count;
+            b.Kind = kind; b.Font = Font; b.Bounds = Box(x, y, w, h); b.Text = text; b.AccessibleName = name; b.Do = click; b.Enabled = enabled; b.On = false; b.TabIndex = used.Count;
             used.Add(id);
             tips.SetToolTip(b, name);
             return b;
@@ -215,7 +244,7 @@ namespace FarSeer
             SuspendLayout();
             PanelState s = state;
             int w, h;
-            titleFont = Fonts.Get(Style == "White" ? Fonts.Title : Style == "Bar" ? Fonts.Body : Fonts.Row, true);
+            titleFont = F(Style == "White" ? Fonts.Title : Style == "Bar" ? Fonts.Body : Fonts.Row, true);
             bool bad = s.Mood == Mood.Bad;
             string flip = (s.On ? "暂停" : "开启") + "（" + s.Key + "）";
             Action toggle = () => { act.Flip(); Reload(); };
@@ -261,15 +290,15 @@ namespace FarSeer
                 PutTools(242, 6);
             }
             foreach (string id in parts.Keys.Where(k => !used.Contains(k)).ToList()) { MiniButton b = parts[id]; parts.Remove(id); Controls.Remove(b); b.Dispose(); }
-            ClientSize = new Size(Ui.S(w), Ui.S(h));
-            if (Ring && Region == null) using (var p = new GraphicsPath()) { p.AddEllipse(0, 0, Width, Height); Region = new Region(p); }
+            ClientSize = new Size(S(w), S(h));
+            if (Ring && (Region == null || disc != Width)) using (var p = new GraphicsPath()) { p.AddEllipse(0, 0, Width, Height); Region = new Region(p); disc = Width; }
             else if (!Ring && Region != null) { Region old = Region; Region = null; old.Dispose(); }
-            if (Style == "Bar") titleAt.Width = Math.Min(titleAt.Width, Ui.S(158) - titleAt.X);
+            if (Style == "Bar") titleAt.Width = Math.Min(titleAt.Width, S(158) - titleAt.X);
             ResumeLayout(false);
         }
 
         /// <summary>换算四条边，不换算宽高：这样相邻的两块在任何缩放下都正好挨着，不会因为取整重叠。</summary>
-        private static Rectangle Box(int x, int y, int w, int h) { return Rectangle.FromLTRB(Ui.S(x), Ui.S(y), Ui.S(x + w), Ui.S(y + h)); }
+        private Rectangle Box(int x, int y, int w, int h) { return Rectangle.FromLTRB(S(x), S(y), S(x + w), S(y + h)); }
         /// <summary>只放得下一个按钮时：先处理问题，再启动游戏，最后才是开关（点眼睛也能开关）。</summary>
         private void PutOne(int x, int y, int w, string restart, string flip, Action toggle)
         {
@@ -282,10 +311,10 @@ namespace FarSeer
         private void Start() { if (!Pinned) Dismiss(); act.Start(); }
 
         /// <summary>白瓷风格里，方案不超过三个而且名称放得下时，直接全部摆出来。</summary>
-        private static bool Segments(PanelState s)
+        private bool Segments(PanelState s)
         {
-            int room = Ui.S(264) / Math.Max(1, s.Profiles.Count) - Ui.S(8);
-            return s.Profiles.Count > 1 && s.Profiles.Count <= 3 && s.Profiles.All(p => Ui.Measure(p.Key, Fonts.Get(Fonts.Body, true), int.MaxValue, TextFormatFlags.SingleLine).Width <= room);
+            int room = S(264) / Math.Max(1, s.Profiles.Count) - S(8);
+            return s.Profiles.Count > 1 && s.Profiles.Count <= 3 && s.Profiles.All(p => Ui.Measure(p.Key, F(Fonts.Body, true), int.MaxValue, TextFormatFlags.SingleLine).Width <= room);
         }
 
         private void PutTabs(int x, int y, int w, int h)
@@ -353,6 +382,12 @@ namespace FarSeer
             {
                 string name = MiniStyle.Names[i];
                 menu.Items.Add(new ToolStripMenuItem("风格：" + MiniStyle.Titles[i], null, delegate { act.Style(name); }) { Checked = name == Style, Enabled = !Ui.HighContrast });
+            }
+            menu.Items.Add(new ToolStripSeparator());
+            foreach (string size in MiniSize.Names.Where(MiniSize.Fits))
+            {
+                string name = size;
+                menu.Items.Add(new ToolStripMenuItem("大小：" + MiniSize.Title(name), null, delegate { act.Size(name); }) { Checked = name == SizeName });
             }
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(Pinned ? "取消固定" : "固定在桌面上", null, delegate { act.Pin(); });
@@ -499,10 +534,10 @@ namespace FarSeer
             if (Colors.Top == Colors.Bottom) using (var b = new SolidBrush(Colors.Top)) g.FillRectangle(b, r);
             else using (var b = new LinearGradientBrush(new Rectangle(-1, -1, r.Width + 2, r.Height + 2), Colors.Top, Colors.Bottom, Style == "Bar" ? 90F : 35F)) g.FillRectangle(b, r);
             if (Ui.HighContrast) return;
-            if (Style == "Bar") using (var b = new LinearGradientBrush(new Rectangle(-1, 0, r.Width + 2, 4), MoodColor, Colors.Bottom, 0F)) g.FillRectangle(b, 0, r.Height - Ui.S(3), r.Width, Ui.S(3));
+            if (Style == "Bar") using (var b = new LinearGradientBrush(new Rectangle(-1, 0, r.Width + 2, 4), MoodColor, Colors.Bottom, 0F)) g.FillRectangle(b, 0, r.Height - S(3), r.Width, S(3));
             if (Style != "White") return;
-            using (var b = new SolidBrush(MoodColor)) g.FillRectangle(b, Ui.S(16), 0, Ui.S(56), Ui.S(4));
-            if (parts.ContainsKey("tab0")) Ui.Box(g, Box(16, 66, 268, 32), Sizes.Round, Colors.Track, Color.Empty);
+            using (var b = new SolidBrush(MoodColor)) g.FillRectangle(b, S(16), 0, S(56), S(4));
+            if (parts.ContainsKey("tab0")) Block(g, Box(16, 66, 268, 32), Sizes.Round, Colors.Track, Color.Empty);
         }
 
         private void Draw(Graphics g)
@@ -532,18 +567,18 @@ namespace FarSeer
                 buffer.Render(to);
             }
             if (!Ring) return bmp;
-            var disc = new Bitmap(Width, Height); // 圆形以外是透明的
+            var round = new Bitmap(Width, Height); // 圆形以外是透明的
             using (bmp)
             using (var fill = new TextureBrush(bmp))
-            using (Graphics g = Graphics.FromImage(disc)) { g.SmoothingMode = SmoothingMode.AntiAlias; g.FillEllipse(fill, 0, 0, Width - 1, Height - 1); }
-            return disc;
+            using (Graphics g = Graphics.FromImage(round)) { g.SmoothingMode = SmoothingMode.AntiAlias; g.FillEllipse(fill, 0, 0, Width - 1, Height - 1); }
+            return round;
         }
 
         /// <summary>风格预览图：改键已开启、游戏运行中的样子。</summary>
         internal static Bitmap Sample(string style)
         {
             var s = new PanelState { Mood = Mood.On, On = true, Free = true, Running = true, View = Health.Good, Title = "改键已开启", Hint = "按 Home 暂停", Key = "Home", Active = "默认", Profiles = new[] { "默认", "方案二", "方案三" }.Select(n => new KeyValuePair<string, string>(n, "")).ToList() };
-            using (var f = new MiniForm(style, false, () => s, new MiniActions { Pin = () => { } })) return f.Picture();
+            using (var f = new MiniForm(style, MiniSize.Medium, false, () => s, new MiniActions { Pin = () => { } })) return f.Picture();
         }
 
         private static bool Animated() { bool on = true; return SystemInformation.TerminalServerSession || !SystemParametersInfo(0x1042, 0, ref on, 0) ? !SystemInformation.TerminalServerSession : on; } // SPI_GETCLIENTAREAANIMATION
@@ -565,7 +600,7 @@ namespace FarSeer
 
         public MiniButton(MiniForm owner, bool focusable)
         {
-            this.owner = owner; AutoSize = false; UseMnemonic = false; Margin = new Padding(Space.None); Font = Fonts.Get(Fonts.Body);
+            this.owner = owner; AutoSize = false; UseMnemonic = false; Margin = new Padding(Space.None);
             SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
             SetStyle(ControlStyles.Selectable, focusable); TabStop = focusable; // 固定时点按钮不能抢焦点
         }
@@ -576,10 +611,13 @@ namespace FarSeer
         protected override void OnMouseUp(MouseEventArgs e) { down = false; base.OnMouseUp(e); Invalidate(); }
         protected override void OnPaint(PaintEventArgs e) { Draw(e.Graphics); }
 
+        private int S(int px) { return owner.S(px); }
+        private Font F(float size, bool strong = false) { return owner.F(size, strong); }
+        private void Block(Graphics g, Rectangle r, int radius, Color fill, Color border, int width = 1) { owner.Block(g, r, radius, fill, border, width); }
         private bool Acts { get { return Do != null && Enabled; } }
 
         /// <summary>现在显示的文字：放不下时用短的。</summary>
-        internal string Shown { get { return Short != null && Ui.Measure(Text, Font, int.MaxValue, TextFormatFlags.SingleLine).Width > Width - Ui.S(12) ? Short : Text; } }
+        internal string Shown { get { return Short != null && Ui.Measure(Text, Font, int.MaxValue, TextFormatFlags.SingleLine).Width > Width - S(12) ? Short : Text; } }
 
         internal void Draw(Graphics g)
         {
@@ -591,17 +629,17 @@ namespace FarSeer
             Color wash = over && Acts ? Ui.Mix(c.Bottom, c.Ink, down ? 0.24F : 0.14F) : Color.Empty;
             const TextFormatFlags mid = TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.PreserveGraphicsTranslateTransform;
             const TextFormatFlags side = TextFormatFlags.VerticalCenter | TextFormatFlags.PreserveGraphicsTranslateTransform;
-            if (Kind == MiniKind.Plain) { Ui.Box(g, r, Sizes.Round, wash.IsEmpty ? Color.Transparent : wash, c.Edge); Ui.Text(g, Shown, Font, r, ink, mid); }
+            if (Kind == MiniKind.Plain) { Block(g, r, Sizes.Round, wash.IsEmpty ? Color.Transparent : wash, c.Edge); Ui.Text(g, Shown, Font, r, ink, mid); }
             else if (Kind == MiniKind.Gold)
             {
                 Color fill = Enabled ? Ui.Gold : Ui.Mix(Ui.Gold, c.Bottom, 0.5F);
-                Ui.Box(g, r, Sizes.Round, over && Enabled ? Ui.Mix(fill, Ui.OnGold, down ? 0.16F : 0.07F) : fill, Color.Empty);
-                Ui.Text(g, Text, Fonts.Get(Fonts.Body, true), r, Ui.OnGold, mid);
+                Block(g, r, Sizes.Round, over && Enabled ? Ui.Mix(fill, Ui.OnGold, down ? 0.16F : 0.07F) : fill, Color.Empty);
+                Ui.Text(g, Text, F(Fonts.Body, true), r, Ui.OnGold, mid);
             }
             else if (Kind == MiniKind.Note)
             {
                 // 圆点加文字，整体居中；白瓷靠右，和上面的分段对齐。
-                int dot = Ui.S(6), gap = Ui.S(6), wide = Math.Min(Ui.Measure(Text, Font, int.MaxValue, TextFormatFlags.SingleLine).Width, Width - dot - gap);
+                int dot = S(6), gap = S(6), wide = Math.Min(Ui.Measure(Text, Font, int.MaxValue, TextFormatFlags.SingleLine).Width, Width - dot - gap);
                 int x = owner.Style == "White" ? Width - wide - dot - gap : (Width - wide - dot - gap) / 2;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 using (var b = new SolidBrush(c.Moods[On ? 1 : 0])) g.FillEllipse(b, x, (Height - dot) / 2, dot, dot);
@@ -609,27 +647,27 @@ namespace FarSeer
             }
             else if (Kind == MiniKind.Tab)
             {
-                if (On) Ui.Box(g, r, Sizes.Round - 2, Ui.HighContrast ? Ui.Teal : Ui.Panel, Ui.HighContrast ? Color.Empty : Ui.CellEdge); else if (!wash.IsEmpty) Ui.Box(g, r, Sizes.Round - 2, wash, Color.Empty);
-                Ui.Text(g, Text, Fonts.Get(Fonts.Body, On), Rectangle.Inflate(r, -Ui.S(4), 0), ink, mid);
+                if (On) Block(g, r, Sizes.Round - 2, Ui.HighContrast ? Ui.Teal : Ui.Panel, Ui.HighContrast ? Color.Empty : Ui.CellEdge); else if (!wash.IsEmpty) Block(g, r, Sizes.Round - 2, wash, Color.Empty);
+                Ui.Text(g, Text, F(Fonts.Body, On), Rectangle.Inflate(r, -S(4), 0), ink, mid);
             }
             else if (Kind == MiniKind.Switch)
             {
-                var track = new Rectangle(0, (Height - Ui.S(22)) / 2, Ui.S(40), Ui.S(22));
-                Ui.Box(g, track, 11, Ui.Mix(On ? Ui.Teal : Ui.Off, Ui.Ink, over ? 0.12F : 0), Color.Empty);
-                int knob = Ui.S(16), pad = (track.Height - knob) / 2;
+                var track = new Rectangle(0, (Height - S(22)) / 2, S(40), S(22));
+                Block(g, track, 11, Ui.Mix(On ? Ui.Teal : Ui.Off, Ui.Ink, over ? 0.12F : 0), Color.Empty);
+                int knob = S(16), pad = (track.Height - knob) / 2;
                 using (var b = new SolidBrush(Ui.Panel)) g.FillEllipse(b, On ? track.Right - knob - pad - 1 : pad, track.Top + pad, knob - 1, knob - 1);
-                Ui.Text(g, Text, Font, new Rectangle(Ui.S(48), 0, Width - Ui.S(48), Height), c.Ink, side);
+                Ui.Text(g, Text, Font, new Rectangle(S(48), 0, Width - S(48), Height), c.Ink, side);
             }
-            else if (Kind == MiniKind.Name) { if (!wash.IsEmpty) Ui.Box(g, r, 6, wash, Color.Empty); Ui.Text(g, Text, Font, Rectangle.Inflate(r, -Ui.S(4), 0), ink, mid); }
+            else if (Kind == MiniKind.Name) { if (!wash.IsEmpty) Block(g, r, 6, wash, Color.Empty); Ui.Text(g, Text, Font, Rectangle.Inflate(r, -S(4), 0), ink, mid); }
             else if (Kind == MiniKind.Eye) DrawEye(g);
-            else { if (!wash.IsEmpty) Ui.Box(g, r, 6, wash, Color.Empty); Glyph(g, !Acts ? Ui.Mix(c.Icon, c.Bottom, 0.5F) : over || On ? c.Ink : c.Icon); }
-            if (Focused && ShowFocusCues) Ui.Box(g, r, Sizes.Round - 2, Color.Transparent, Kind == MiniKind.Gold ? Ui.OnGold : owner.Style == "White" ? Ui.Teal : Ui.HighContrast ? Ui.Ink : Ui.Gold, 2);
+            else { if (!wash.IsEmpty) Block(g, r, 6, wash, Color.Empty); Glyph(g, !Acts ? Ui.Mix(c.Icon, c.Bottom, 0.5F) : over || On ? c.Ink : c.Icon); }
+            if (Focused && ShowFocusCues) Block(g, r, Sizes.Round - 2, Color.Transparent, Kind == MiniKind.Gold ? Ui.OnGold : owner.Style == "White" ? Ui.Teal : Ui.HighContrast ? Ui.Ink : Ui.Gold, 2);
         }
 
         /// <summary>小图标，画在 12×12 的格子里。</summary>
         private void Glyph(Graphics g, Color color)
         {
-            float k = Ui.S(12) / 12F;
+            float k = S(12) / 12F;
             GraphicsState was = g.Save();
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TranslateTransform((Width - 12 * k) / 2, (Height - 12 * k) / 2); g.ScaleTransform(k, k);
@@ -671,7 +709,7 @@ namespace FarSeer
                 var iris = new RectangleF(50, 25, 50, 50);
                 if (plain) using (var b = new SolidBrush(c)) g.FillEllipse(b, iris); else Glow(g, iris, c, Ui.Mix(deep, c, 0.35F));
                 using (var p = new Pen(c, 2)) g.DrawEllipse(p, iris);
-                if (Width > Ui.S(60)) using (var p = new Pen(deep, 1.5F) { DashPattern = new[] { 2F, 2.7F } }) g.DrawEllipse(p, 58, 33, 34, 34); // 太小时看不清，不画
+                if (Width > S(60)) using (var p = new Pen(deep, 1.5F) { DashPattern = new[] { 2F, 2.7F } }) g.DrawEllipse(p, 58, 33, 34, 34); // 太小时看不清，不画
                 using (var pupil = new GraphicsPath())
                 {
                     pupil.AddBezier(75, 33, 81, 45, 81, 55, 75, 67); pupil.AddBezier(75, 67, 69, 55, 69, 45, 75, 33);
@@ -694,10 +732,10 @@ namespace FarSeer
         }
     }
 
-    /// <summary>选择小窗口的风格。点一款立即生效。</summary>
+    /// <summary>选择小窗口的风格和大小。点一款立即生效。</summary>
     internal sealed class MiniStyleForm : Dialog
     {
-        public MiniStyleForm(string current, Func<string, bool> choose) : base("小窗口风格")
+        public MiniStyleForm(string current, string size, Func<string, bool> choose, Func<string, bool> resize) : base("小窗口外观")
         {
             var all = new OptionCard[MiniStyle.Names.Length];
             for (int i = 0; i < all.Length; i++)
@@ -708,9 +746,17 @@ namespace FarSeer
                 all[i].Click += delegate { if (!choose(name)) Close(); };
                 all[i].Disposed += delegate { image.Dispose(); };
             }
+            var sizes = new List<Control>();
+            foreach (string s in MiniSize.Names)
+            {
+                string name = s;
+                var card = new OptionCard(MiniSize.Title(name), MiniSize.Fits(name) ? Math.Round(MiniSize.Zoom(name) * 100) + "%" : "现在的屏幕上看不清") { Checked = name == MiniSize.Valid(size), Enabled = MiniSize.Fits(name) };
+                card.Click += delegate { if (!resize(name)) Close(); };
+                sizes.Add(card);
+            }
             Label note = Blocks.Words("点一款立即生效。在小窗口上点右键也能换。" + (Ui.HighContrast ? "\n高对比度模式下，小窗口统一用系统颜色的简单样式。" : ""), Ui.Soft);
             FlatButton close = CloseButton();
-            Fill(new Control[] { Blocks.Grid(2, Space.Near, all), note }, new FlatButton[0], close);
+            Fill(new Control[] { Blocks.Grid(2, Space.Near, all), Blocks.Stack(Space.Near, Blocks.Words("大小", null, Fonts.Title, true), Blocks.Grid(3, Space.Near, sizes.ToArray())), note }, new FlatButton[0], close);
             AcceptButton = close; CancelButton = close;
             ActiveControl = Array.Find(all, b => b.Checked); // 没选中的一得到焦点就会被选中
         }

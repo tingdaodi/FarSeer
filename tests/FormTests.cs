@@ -146,6 +146,10 @@ namespace FarSeer
                 eq("分辨率,游戏字体", string.Join(",", All(form.Pages[1]).OfType<Tile>().Select(x => x.Text)), "current values shown on the picture page");
                 eq(true, All(form.Pages[1]).OfType<Tile>().All(x => x.Value.Length > 0 && x.Detail.Length > 0), "tiles are filled in");
 
+                Tile[] looks = All(form.Pages[3]).OfType<Tile>().ToArray();
+                eq("先知之眼,先知之眼," + AppInfo.Version, string.Join(",", looks.Select(x => x.Value)), "current icon and mini style shown on the tools page");
+                form.ChooseMiniStyle("Ring"); eq("星环", looks[1].Value, "shown style follows"); form.ChooseMiniStyle("Eye");
+
                 var save = Find<FlatButton>(form, "保存并应用"); var sound = Find<CheckBox>(form, "切换时播放提示音");
                 form.ShowPage(3); eq(false, save.Visible, "nothing to save on the tools page");
                 sound.Checked = !sound.Checked; form.ShowPage(3); eq(true, save.Visible, "save stays while there are unsaved edits");
@@ -226,6 +230,7 @@ namespace FarSeer
             eq(new Point(2620, 850), MiniForm.Inside(new Rectangle(5000, 5000, 300, 150), all), "mini comes back to the nearest screen");
             eq(new Point(1432, 996), MiniForm.Keep(new Rectangle(1620, 890, 300, 150), new Size(488, 44), all), "mini keeps its right and bottom edges");
             eq(new Point(10, 20), MiniForm.Keep(new Rectangle(10, 20, 300, 150), new Size(488, 44), all), "mini keeps its left and top edges");
+            eq("Medium,Medium,Large," + (Ui.S(100) >= 120 ? "Small" : "Medium"), MiniSize.Valid(null) + "," + MiniSize.Valid("?") + "," + MiniSize.Valid("Large") + "," + MiniSize.Valid("Small"), "unknown or unreadable mini size falls back");
             eq("Eye,Eye,Bar", MiniStyle.Valid(null) + "," + MiniStyle.Valid("?") + "," + MiniStyle.Valid("Bar"), "unknown mini style falls back");
         }
 
@@ -238,23 +243,23 @@ namespace FarSeer
 
         private static void MiniLooks(Action<object, object, string> eq)
         {
-            foreach (string style in MiniStyle.Names)
+            foreach (string style in MiniStyle.Names) foreach (string zoom in MiniSize.Names.Where(MiniSize.Fits))
                 foreach (string key in new[] { "Home", "Ctrl+Alt+Home" })
                     foreach (string[] names in new[] { new[] { "默认" }, new[] { "默认", "五虎将后传", "侠客行" }, new[] { new string('长', 40), "乙" }, new[] { "1", "2", "3", "4", "5", "6", "7", "8" } })
                         foreach (Mood mood in Enum.GetValues(typeof(Mood)))
                             foreach (int game in new[] { 0, 1, 2 }) // 没运行、正常、没生效
                             {
                                 PanelState s = MiniState(mood, game > 0, game == 2 ? Health.Bad : Health.Good, key, names);
-                                using (var f = new MiniForm(style, true, () => s, new MiniActions()))
+                                using (var f = new MiniForm(style, zoom, true, () => s, new MiniActions()))
                                 {
-                                    string at = style + " " + mood + " " + game + " " + names.Length + " " + key;
+                                    string at = style + " " + zoom + " " + mood + " " + game + " " + names.Length + " " + key;
                                     MiniButton[] b = f.Controls.OfType<MiniButton>().ToArray();
                                     eq(true, b.All(x => f.ClientRectangle.Contains(x.Bounds)), "mini buttons inside: " + at);
-                                    if (style == "Ring" && !Ui.HighContrast) eq(true, b.All(x => Corners(x.Bounds).All(p => Math.Pow(p.X - f.Width / 2.0, 2) + Math.Pow(p.Y - f.Height / 2.0, 2) <= Math.Pow(Ui.S(101), 2))), "mini buttons inside the ring: " + at);
+                                    if (style == "Ring" && !Ui.HighContrast) eq(true, b.All(x => Corners(x.Bounds).All(p => Math.Pow(p.X - f.Width / 2.0, 2) + Math.Pow(p.Y - f.Height / 2.0, 2) <= Math.Pow(f.S(101), 2))), "mini buttons inside the ring: " + at);
                                     eq(false, b.Any(x => b.Any(y => x != y && x.Bounds.IntersectsWith(y.Bounds))), "mini buttons apart: " + at);
                                     eq(false, b.Any(x => x.Bounds.IntersectsWith(f.TitleAt) || x.Bounds.IntersectsWith(f.HintAt)), "mini words not covered: " + at);
                                     eq(true, b.All(x => x.AccessibleName.Length > 0), "mini buttons named: " + at);
-                                    string cut = string.Join(",", b.Where(x => x.Kind != MiniKind.Name && x.Shown.Length > 0 && Ui.Measure(x.Shown, Fonts.Get(Fonts.Body, x.Kind == MiniKind.Gold || x.Kind == MiniKind.Tab), int.MaxValue, TextFormatFlags.SingleLine).Width > x.Width).Select(x => x.Shown));
+                                    string cut = string.Join(",", b.Where(x => x.Kind != MiniKind.Name && x.Shown.Length > 0 && Ui.Measure(x.Shown, f.F(Fonts.Body, x.Kind == MiniKind.Gold || x.Kind == MiniKind.Tab), int.MaxValue, TextFormatFlags.SingleLine).Width > x.Width).Select(x => x.Shown));
                                     eq("", cut + (f.WordsFit ? "" : f.State.Title + "/" + f.State.Hint), "mini words fit: " + at);
                                     bool wantsHelp = mood == Mood.Bad || game == 2;
                                     eq(wantsHelp, b.Any(x => x.Text == "重启" || x.Text == "以管理员重启" || x.Text == "查看原因" || x.Text == "画面功能异常"), "mini offers help when something is wrong: " + at);
@@ -301,7 +306,7 @@ namespace FarSeer
             foreach (int n in new[] { 1, 6, 7 })
             {
                 PanelState s = MiniState(Mood.On, true, Health.Good, "Home", Enumerable.Range(1, n).Select(i => "方案" + i).ToArray());
-                using (var f = new MiniForm("Ring", true, () => s, new MiniActions()))
+                using (var f = new MiniForm("Ring", MiniSize.Medium, true, () => s, new MiniActions()))
                     eq(n == 6 ? "0,0" : n == 7 ? "-1,2" : "-1,0", f.ArcAt(new Point(f.Width / 2, Ui.S(8))) + "," + f.Controls.OfType<MiniButton>().Count(b => b.Kind == MiniKind.Prev || b.Kind == MiniKind.Next), "arcs up to six profiles, arrows beyond: " + n);
             }
         }
@@ -341,6 +346,19 @@ namespace FarSeer
                     eq(style, MiniStyle.Names[form.Mini.Choices.Items.Cast<ToolStripItem>().ToList().FindIndex(i => i is ToolStripMenuItem && ((ToolStripMenuItem)i).Checked)], "current style marked in the menu");
                 }
 
+                Size medium = same.Size;
+                foreach (string style in new[] { "Ring", "Eye" })
+                    foreach (string zoom in new[] { "Large", "Small", "Medium" })
+                    {
+                        form.ChooseMiniStyle(style); form.ChooseMiniSize(zoom);
+                        string real = MiniSize.Valid(zoom);
+                        eq(real + "," + zoom + ",True," + corner, same.SizeName + "," + Saved(path).MiniSize + "," + (same == form.Mini) + "," + new Point(same.Right, same.Bottom), "size changed in place: " + style + " " + zoom);
+                        eq(Ui.S(style == "Ring" ? 232 : 320, MiniSize.Zoom(real)), same.Width, "whole window scaled: " + style + " " + zoom);
+                        if (style == "Ring") eq("True,False", same.Region.IsVisible(new Point(same.Width / 2, same.Height - 4)) + "," + same.Region.IsVisible(new Point(2, 2)), "still round: " + zoom);
+                        eq(MiniStyle.Names.Length + 1, same.Choices.Items.Cast<ToolStripItem>().ToList().FindIndex(i => i.Text.StartsWith("大小：")), "sizes listed after the styles");
+                    }
+                eq(medium, same.Size, "medium is the same as before");
+
                 // 有未保存的修改：先叫回主窗口再问，选“取消”就不切换。
                 Find<CheckBox>(form, "鼠标锁定").Checked = false;
                 bool seen = false; form.AskSave = () => { seen = form.Visible; return DialogResult.Cancel; };
@@ -356,6 +374,14 @@ namespace FarSeer
                 eq("True,True,False", form.Visible + "," + (form.Mini == null) + "," + Saved(path).MiniPinned, "back to the main window");
                 form.GoMini(); named("收进托盘").AccessibilityObject.DoDefaultAction();
                 eq("False,True,False", form.Visible + "," + (form.Mini == null) + "," + Saved(path).MiniPinned, "closed into the tray");
+
+                // 从托盘打开：默认固定；取消固定后改成弹出式，并且记住这个选择。
+                Action later = () => { DateTime t = DateTime.Now.AddMilliseconds(350); while (DateTime.Now < t) { Application.DoEvents(); Thread.Sleep(10); } };
+                later(); form.ToggleMini(); eq("True,True", form.Mini.Pinned + "," + Saved(path).MiniPinned, "the tray opens it pinned by default");
+                form.PinMini(false); form.ToggleMini(); eq("True,False", (form.Mini == null) + "," + Saved(path).MiniKeep, "the tray closes it again");
+                later(); form.ToggleMini(); eq("False,False", form.Mini.Pinned + "," + Saved(path).MiniPinned, "the tray remembers it was unpinned");
+                form.PinMini(true); form.ToggleMini(); later(); form.Hide(); form.ToggleMini(); form.LeaveMini();
+                eq("True,True,False", form.Visible + "," + (form.Mini == null) + "," + Saved(path).MiniPinned, "double click leaves only the main window");
 
                 form.GoMini(); form.Close();
                 eq("True,True", form.IsDisposed + "," + Saved(path).MiniPinned, "stays pinned after quitting");
@@ -436,7 +462,7 @@ namespace FarSeer
             try
             {
                 TextField field; Check copy;
-                foreach (Dialog d in new[] { new AboutForm("Eye"), new IconForm("Eye", n => true), new FontForm(dir, () => false), new ResolutionForm(new Size(1024, 768), () => false, s => { }),
+                foreach (Dialog d in new[] { new AboutForm("Eye"), new IconForm("Eye", n => true), new MiniStyleForm("Ring", "Large", n => true, n => true), new FontForm(dir, () => false), new ResolutionForm(new Size(1024, 768), () => false, s => { }),
                     new ResolutionForm(Size.Empty, () => true, s => { }), MainForm.NameDialog("新建方案", "", true, "甲", out field, out copy), MainForm.NameDialog("改名", "甲", false, "甲", out field, out copy),
                     Dialog.Message("消息", new string('长', 200), true, Dialog.CloseButton("取消"), new FlatButton("保存", Look.Primary)) })
                     using (d)
