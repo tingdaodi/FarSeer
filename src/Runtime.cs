@@ -26,6 +26,8 @@ namespace FarSeer
         public event Action ProfileRequested;
         /// <summary>按住 Ctrl 滚动滚轮的格数，向前为正。</summary>
         public event Action<int> HeightRequested;
+        /// <summary>现在能不能调节视野高度。不能时 Ctrl+滚轮原样交给游戏。</summary>
+        public Func<bool> HeightReady = () => true;
 
         private readonly BlockingCollection<Action> queue = new BlockingCollection<Action>();
         private readonly ManualResetEvent ready = new ManualResetEvent(false);
@@ -56,6 +58,7 @@ namespace FarSeer
                 while (diag.Count > 60) diag.Dequeue();
             }
         }
+        private void Fail(string where, Exception ex) { Note("异常：" + where + " " + ex.GetType().Name); Safety.Log(where, ex); }
         public string Diagnostics() { lock (diag) return string.Join("\r\n", diag.ToArray()); }
 
         public Runtime(Config config)
@@ -87,7 +90,7 @@ namespace FarSeer
             if (hookSync != null)
             {
                 hookSync.Post(delegate { context.ExitThread(); }, null);
-                hookThread.Join(2000);
+                if (!hookThread.Join(2000)) ReleaseAll(); // 钩子线程没有响应，代它松开按键
                 hookSync = null;
             }
             if (!queue.IsAddingCompleted) queue.CompleteAdding();
@@ -112,7 +115,7 @@ namespace FarSeer
                 return;
             }
             var timer = new System.Windows.Forms.Timer { Interval = 50 };
-            timer.Tick += delegate { Tick(); };
+            timer.Tick += delegate { try { Tick(); } catch (Exception ex) { Fail("定时检查", ex); } };
             timer.Start();
             ready.Set();
             try { Application.Run(context); }
@@ -225,7 +228,20 @@ namespace FarSeer
             }
         }
 
+        // 钩子里的异常不能抛回给系统，否则整个程序会退出；出错时把按键原样交给游戏。
         private IntPtr OnKeyHook(int code, IntPtr wParam, IntPtr lParam)
+        {
+            try { return KeyEvent(code, wParam, lParam); }
+            catch (Exception ex) { Fail("键盘钩子", ex); return Native.CallNextHookEx(keyHook, code, wParam, lParam); }
+        }
+
+        private IntPtr OnMouseHook(int code, IntPtr wParam, IntPtr lParam)
+        {
+            try { return MouseEvent(code, wParam, lParam); }
+            catch (Exception ex) { Fail("鼠标钩子", ex); return Native.CallNextHookEx(mouseHook, code, wParam, lParam); }
+        }
+
+        private IntPtr KeyEvent(int code, IntPtr wParam, IntPtr lParam)
         {
             if (code >= 0)
             {
@@ -252,7 +268,7 @@ namespace FarSeer
             return Native.CallNextHookEx(keyHook, code, wParam, lParam);
         }
 
-        private IntPtr OnMouseHook(int code, IntPtr wParam, IntPtr lParam)
+        private IntPtr MouseEvent(int code, IntPtr wParam, IntPtr lParam)
         {
             int msg = wParam.ToInt32();
             if (code >= 0 && active && (msg != Native.WM_MOUSEMOVE || suppressMove))
@@ -268,7 +284,7 @@ namespace FarSeer
                 else if (m.dwExtraInfo == Tag) { } // 自己发的，放行
                 else if (msg == Native.WM_MOUSEWHEEL)
                 {
-                    if (Engine.Config.ViewHeightOn && (Engine.IsModDown(0xA2) || Engine.IsModDown(0xA3)))
+                    if (Engine.Config.ViewHeightOn && HeightReady() && (Engine.IsModDown(0xA2) || Engine.IsModDown(0xA3)))
                     {
                         // 没开启滚轮调节时也要拦下：交给游戏的话，它自带的滚轮缩放仍会动镜头。
                         if (Engine.Config.ViewWheel) WheelHeight(m.mouseData >> 16);
@@ -295,7 +311,7 @@ namespace FarSeer
             int notches = wheelRest / 120;
             wheelRest -= notches * 120;
             var h = HeightRequested;
-            if (notches != 0 && h != null) ThreadPool.QueueUserWorkItem(delegate { h(notches); });
+            if (notches != 0 && h != null) Safety.Background(() => h(notches));
         }
 
         /// <summary>
@@ -370,7 +386,7 @@ namespace FarSeer
                 // 排队期间可能已切出游戏，此时绝不能向其它窗口发送输入。
                 if (!StillInGame()) { Note("跳过：游戏不在前台"); continue; }
                 try { job(); }
-                catch (Exception ex) { Note("异常：" + ex); }
+                catch (Exception ex) { Fail("模拟输入", ex); }
                 finally { suppressMove = false; }
             }
         }
@@ -398,7 +414,7 @@ namespace FarSeer
         void IActions.NextProfile()
         {
             var h = ProfileRequested;
-            if (h != null) ThreadPool.QueueUserWorkItem(delegate { h(); });
+            if (h != null) Safety.Background(() => h());
         }
 
         void IActions.TypeCheat()
@@ -488,7 +504,7 @@ namespace FarSeer
             double x = (p.X - r.Left) / (double)(r.Right - r.Left);
             double y = (p.Y - r.Top) / (double)(r.Bottom - r.Top);
             var h = Calibrated;
-            if (h != null) ThreadPool.QueueUserWorkItem(delegate { h(x, y); });
+            if (h != null) Safety.Background(() => h(x, y));
         }
 
         void IActions.IgnoredWhilePaused()
@@ -496,7 +512,7 @@ namespace FarSeer
             pausedPresses++;
             if (pausedWarned || !Engine.Config.Sound) return;
             pausedWarned = true; // 每次进入游戏只提醒一次
-            ThreadPool.QueueUserWorkItem(delegate { Console.Beep(500, 90); Thread.Sleep(60); Console.Beep(500, 90); });
+            Safety.Background(delegate { Console.Beep(500, 90); Thread.Sleep(60); Console.Beep(500, 90); });
         }
 
         void IActions.StateChanged(bool on)
@@ -504,7 +520,7 @@ namespace FarSeer
             Note(on ? "改键开启" : "改键暂停");
             var h = Toggled;
             bool sound = Engine.Config.Sound;
-            ThreadPool.QueueUserWorkItem(delegate
+            Safety.Background(delegate
             {
                 if (h != null) h(on);
                 if (sound) Console.Beep(on ? 1200 : 500, 90);

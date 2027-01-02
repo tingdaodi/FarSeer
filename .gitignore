@@ -2,6 +2,7 @@
 /bin/
 /obj/
 config.json
+error.log
 *.exe
 *.pdb
 

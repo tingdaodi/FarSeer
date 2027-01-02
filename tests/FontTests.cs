@@ -14,6 +14,7 @@ namespace FarSeer
         public static void Run(Action<object, object, string> eq)
         {
             Eq = eq;
+            if (!File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "simhei.ttf"))) { Console.WriteLine("SKIP 字体测试：这台电脑没有黑体"); return; }
             string dir = Path.Combine(Path.GetTempPath(), "farseer-font-" + Guid.NewGuid().ToString("N")), key = @"Software\FarSeer.Tests." + Guid.NewGuid().ToString("N");
             Directory.CreateDirectory(dir);
             try { Check(dir); Swap(dir, key); }

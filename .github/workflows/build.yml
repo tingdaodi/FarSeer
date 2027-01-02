@@ -1,0 +1,62 @@
+# 每次提交都编译并运行单元测试；推送 v 开头的标签时，另外生成来源证明。
+# 不会自动发布：发布时从运行结果里下载 FarSeer.exe，放到 Releases。
+name: 构建和测试
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      # 第三方步骤都固定到具体提交，避免标签被改动
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 编译并测试
+        shell: powershell
+        run: .\build.ps1 -Test
+
+      - name: 核对版本号，计算 SHA-256
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = [version](Get-Item bin\FarSeer.exe).VersionInfo.FileVersion
+          $tag = "v$($v.Major).$($v.Minor).$($v.Build)"
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne $tag) { throw "Tag $env:GITHUB_REF_NAME does not match program version $tag" }
+          $hash = (Get-FileHash bin\FarSeer.exe -Algorithm SHA256).Hash
+          "FarSeer.exe $tag`n`nSHA-256: ``$hash``" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FarSeer
+          path: bin/FarSeer.exe
+          if-no-files-found: error
+
+  # 证明需要额外权限，所以单独放一个任务，只在推送标签时运行
+  attest:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: 取回刚才编译的程序
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name FarSeer
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: FarSeer.exe

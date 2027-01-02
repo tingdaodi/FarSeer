@@ -40,9 +40,10 @@ namespace FarSeer
         private static int Main(string[] args)
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
+            if (args.Length == 2 && args[0] == "--crash") { StabilityTests.Crash(args[1]); return 0; } // 由 StabilityTests 启动
             Keys_(); Grid(); Items(); ChatAndToggle(); Learn(); Misc(); Smart(); Profiles(); Resolution(); ConfigFile(); View(); Launch(); Icons(); FontTests.Run(Eq); ClickTests.Run(Eq);
             if (args.Contains("--e2e")) E2E.Run(Eq);
-            FormTests.Run(Eq); TrayTests.Run(Eq); // 会打开菜单，放在最后，以免影响上面测试窗口的焦点
+            FormTests.Run(Eq); StabilityTests.Run(Eq); TrayTests.Run(Eq); // 会打开菜单，放在最后，以免影响上面测试窗口的焦点
             Console.WriteLine("passed " + passed + ", failed " + failed);
             return failed == 0 ? 0 : 1;
         }
@@ -272,6 +273,7 @@ namespace FarSeer
         }
 
         private static string Bytes(FakeMemory m, int rva, int n) { return BitConverter.ToString(m.Data, rva, n); }
+        private static string Rejected(Func<PatchResult> a) { try { return a().Problems.Count > 0 ? "rejected" : "accepted"; } catch (ArgumentOutOfRangeException) { return "range"; } }
         private static string Rejected(Action a) { try { a(); return "accepted"; } catch (UnsupportedGameException) { return "rejected"; } catch (ArgumentOutOfRangeException) { return "range"; } }
 
         private static FakeMemory Image(uint at, uint stamp, uint size, int[] heights, int code, string original, int constant)
@@ -347,7 +349,7 @@ namespace FarSeer
             Eq("F3-0F-10-0D-A4-65-B6-10", Bytes(big, 0xD90DC, 8), "address follows module"); Eq("F3-0F-58-1D-D4-D4-95-10-F3-0F-5C-15-D4-D4-95-10", Bytes(big, 0xD913A, 16), "both addresses follow module");
             Eq("True,True,False", bp.InCode(at + 0xD8349) + "," + bp.InCode(at + 0xE11E5) + "," + bp.InCode(at + 0xE11E6), "font code range");
             byte[] big1 = (byte[])big.Data.Clone(); bp.Apply(2000, 1.5f, true, true); bp.Apply(1650, 1); Eq(true, big.Data.SequenceEqual(big1), "restore keeps the enlarged cache consistent");
-            big.Data[0xDDD19] = 8; Eq("rejected", Rejected(() => bp.Apply(2000, 1)), "half enlarged rejected");
+            big.Data[0xDDD19] = 8; Eq("rejected", Rejected(() => bp.Apply(1650, 1, false, true)), "half enlarged rejected");
             Eq("rejected", Rejected(() => new ViewPatch(b, at).Enlarge()), "1.24e without the font code rejected"); Eq(true, b.Data.SequenceEqual(b0), "1.24e rejected: nothing changed");
             var old = Image(at, 0x4B88323B, 0xBD4000, new[] { 0x9485BC }, 0x7B6EFE, "D8 4C 24 10 D9 5C 24 10 D9 44 24 10", 0x7B6F68);
             foreach (int r in new[] { 0x3B1552, 0x3BBD20, 0x3BBD50, 0x7C2544 }) Array.Copy(b0, r, old.Data, r, 128);
@@ -363,34 +365,37 @@ namespace FarSeer
             Eq("True,True", op.Enlarge() + "," + op.Enlarged, "1.24e font cache enlarged");
             Eq("D9-05-D4-2F-AC-10 D9-05-9C-C1-7B-10", Bytes(old, 0x7BC0F9, 6) + " " + Bytes(old, 0x7BC136, 6), "1.24e addresses follow module"); Eq(1 / 1024f, BitConverter.ToSingle(old.Data, 0x7BC19C), "1.24e half pixel");
             byte[] old1 = (byte[])old.Data.Clone(); op.Apply(2000, 1.5f, true, true); op.Apply(1650, 1); Eq(true, old.Data.SequenceEqual(old1), "1.24e restore keeps the enlarged cache consistent");
-            old.Data[0x7BC2A8] = 8; Eq("rejected", Rejected(() => op.Apply(2000, 1)), "1.24e half enlarged rejected");
+            old.Data[0x7BC2A8] = 8; Eq("rejected", Rejected(() => op.Apply(1650, 1, false, true)), "1.24e half enlarged rejected");
 
             w = a.Writes;
             a.Data[0xE09D0] ^= 1; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(1650, 1, false, true)), "odd text code rejected"); a.Data[0xE09D0] ^= 1;
             a.Data[0x1C82AD] ^= 1; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(1650, 1, true)), "odd visibility code rejected"); a.Data[0x1C82AD] ^= 1;
             a.Data[0x1E0BAB] ^= 1; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(1650, 1, true)), "odd fog code rejected"); a.Data[0x1E0BAB] ^= 1;
-            a.Data[0xD3270] ^= 1; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(2000, 1.5f)), "changed code rejected"); a.Data[0xD3270] ^= 1;
-            a.Data[0xD32D5] = 0; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(2000, 1.5f)), "used padding rejected"); a.Data[0xD32D5] = 0xCC;
-            a.Data[0x344BDC] = 0; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(2000, 1.5f)), "odd height rejected"); a.Data[0x344BDC] = 0x44;
+            a.Data[0xD3270] ^= 1; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(1650, 1.5f)), "changed code rejected"); a.Data[0xD3270] ^= 1;
+            a.Data[0xD32D5] = 0; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(1650, 1.5f)), "used padding rejected"); a.Data[0xD32D5] = 0xCC;
+            a.Data[0x344BDC] = 0; Eq("rejected", Rejected(() => new ViewPatch(a, at).Apply(2000, 1)), "odd height rejected"); a.Data[0x344BDC] = 0x44;
             a.Data[0x108] ^= 1; Eq("rejected", Rejected(() => new ViewPatch(a, at)), "other version rejected"); a.Data[0x108] ^= 1;
             Eq("range", Rejected(() => new ViewPatch(a, at).Apply(float.NaN, 1)), "NaN rejected");
             Eq(w, a.Writes, "rejection never writes");
+            StabilityTests.View(Eq, a, at);
 
             Eq(1f, ViewPatch.WideFactor(1024, 768), "4:3 factor"); Eq(1f, ViewPatch.WideFactor(1280, 1024), "narrow factor");
             Eq(1.3333f, (float)Math.Round(ViewPatch.WideFactor(3840, 2160), 4), "16:9 factor");
             var c = new Config(); Eq(false, c.ViewHeightOn || c.WideFix || c.RevealMap || c.FixText, "memory features off by default"); Eq(false, c.ViewWheel, "wheel off by default");
             c.ViewWheel = true; Eq(true, c.Clone().ViewWheel, "wheel setting kept");
             c.ViewHeight = 9000; Eq(1, c.Validate(null).Count, "silly height rejected");
-            using (var v = new GameView(new Config(), () => { throw new Exception("touched"); })) { v.Refresh(); Eq(false, v.NeedsAdmin, "off: game never looked at"); }
+            int looked = 0;
+            using (var v = new GameView(new Config(), () => { looked++; return IntPtr.Zero; })) { v.Refresh(); Eq("0,False", looked + "," + v.NeedsAdmin, "off: game never looked at"); }
         }
     }
     /// <summary>只含文件头和待修改位置的假 Game.dll 映像。</summary>
     internal sealed class FakeMemory : IMemory
     {
         public readonly byte[] Data; public int Writes; private readonly uint at;
+        public Func<int, bool> Broken = rva => false; // 哪些位置写不进去
         public FakeMemory(uint at, int size) { this.at = at; Data = new byte[size]; }
         public byte[] Read(uint a, int n) { return Data.Skip((int)(a - at)).Take(n).ToArray(); }
-        public void Write(uint a, byte[] d) { Writes++; d.CopyTo(Data, (int)(a - at)); }
+        public void Write(uint a, byte[] d) { if (Broken((int)(a - at))) throw new System.ComponentModel.Win32Exception(299); Writes++; d.CopyTo(Data, (int)(a - at)); }
         public void Put(int rva, string hex) { foreach (string h in hex.Split(' ')) Data[rva++] = Convert.ToByte(h, 16); }
     }
     /// <summary>真实钩子 + 真实 SendInput，目标是一个模拟的游戏窗口。</summary>

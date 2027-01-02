@@ -119,14 +119,22 @@ namespace FarSeer
             LoadToUi(config);
             RefreshIcon();
 
-            runtime.Calibrated += (x, y) => BeginInvoke((Action)(() => OnCalibrated(x, y)));
-            runtime.ProfileRequested += () => BeginInvoke((Action)NextProfileFromGame);
-            runtime.HeightRequested += n => BeginInvoke((Action)(() => OnWheel(n)));
+            runtime.Calibrated += (x, y) => Post(() => OnCalibrated(x, y));
+            runtime.ProfileRequested += () => Post(NextProfileFromGame);
+            runtime.HeightRequested += n => Post(() => OnWheel(n));
             wheelTimer.Tick += delegate { wheelTimer.Stop(); ApplyWheel(); };
             savedTimer.Tick += delegate { savedTimer.Stop(); save.Text = SaveText; };
             timer.Tick += delegate { UpdateStatus(); };
             timer.Start();
             UpdateStatus();
+        }
+
+        /// <summary>转到界面线程执行。窗口还没建好或正在关闭时忽略。</summary>
+        private void Post(Action action)
+        {
+            if (!IsHandleCreated || IsDisposed) return;
+            try { BeginInvoke(action); }
+            catch (InvalidOperationException) { } // 检查之后刚好关闭
         }
 
         private static CheckBox Check(string text) { return new CheckBox { Text = text, AutoSize = true }; }
@@ -489,7 +497,7 @@ namespace FarSeer
             int next = (i + 1) % config.Profiles.Count;
             bool ok = !Dirty && (next == i || UseProfile(config.Profiles[next].Name) == null);
             if (!config.Sound) return;
-            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            Safety.Background(delegate
             {
                 if (!ok) { Console.Beep(300, 400); return; }
                 for (int n = 0; n <= next; n++) { Console.Beep(1600, 70); System.Threading.Thread.Sleep(70); }

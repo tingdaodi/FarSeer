@@ -55,7 +55,13 @@
 Get-FileHash .\FarSeer.exe -Algorithm SHA256
 ```
 
-不放心的话，也可以按下面的方法自己编译。
+从 V3.16 起，源码每次提交都会在 GitHub 上[自动编译和测试](https://github.com/tingdaodi/FarSeer/actions)，运行结果里有当次程序的 SHA-256。如果发布页注明程序来自自动构建，还可以用 [GitHub CLI](https://cli.github.com/) 确认它确实由这份源码编译而来：
+
+```powershell
+gh attestation verify .\FarSeer.exe --repo tingdaodi/FarSeer
+```
+
+不放心的话，也可以按下面的方法自己编译。自己编译的程序校验值每次都不同，这是编译器的特点，不是文件有问题。
 
 ### 自己编译
 
@@ -153,6 +159,7 @@ Get-FileHash .\FarSeer.exe -Algorithm SHA256
 - 地图名
 - 做了什么，结果和预期有什么不同
 - 点“复制诊断信息”得到的内容（已包含工具、游戏和 Windows 的版本），提交前请自己先看一遍
+- 程序旁有 `error.log` 时，也请附上，同样先看一遍
 
 ## 参与开发
 

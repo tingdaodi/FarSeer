@@ -31,6 +31,7 @@ namespace FarSeer
             s.AppendLine("已开启：" + (on.Count == 0 ? "无" : string.Join("、", on)));
             s.AppendLine("总开关 " + c.ToggleKey + "，延迟 " + c.ClickDelayMs + "ms，方案 " + c.Profiles.Count + " 个");
             s.AppendLine("技能栏位置 " + Area(c.GridLeft, c.GridTop, c.GridRight, c.GridBottom) + "，包裹栏位置 " + Area(c.ItemLeft, c.ItemTop, c.ItemRight, c.ItemBottom));
+            if (Safety.Last != null) s.AppendLine("最近的意外错误：" + Safety.Last + "（详细内容在 error.log）");
             s.AppendLine();
             s.AppendLine("最近的动作：");
             s.Append(actions.Length == 0 ? "（还没有记录：请先进入游戏试几次）" : actions);

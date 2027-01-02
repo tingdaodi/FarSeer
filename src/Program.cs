@@ -22,10 +22,17 @@ namespace FarSeer
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
-            bool first;
-            using (new Mutex(true, "FarSeer.SingleInstance", out first))
+            GameView openView = null;
+            Runtime openRuntime = null;
+            Safety.Install(() =>
             {
-                if (!first)
+                try { if (openView != null) openView.Dispose(); }         // 还原游戏内存
+                finally { if (openRuntime != null) openRuntime.Dispose(); } // 松开按键和鼠标
+            });
+
+            using (Mutex only = Safety.FirstInstance("FarSeer.SingleInstance"))
+            {
+                if (only == null)
                 {
                     MessageBox.Show("FarSeer 先知已经在运行，请查看右下角托盘图标。", "FarSeer 先知");
                     return;
@@ -37,6 +44,7 @@ namespace FarSeer
 
                 using (var runtime = new Runtime(config))
                 {
+                    openRuntime = runtime;
                     try { runtime.Start(); }
                     catch (Exception ex)
                     {
@@ -45,6 +53,8 @@ namespace FarSeer
                     }
                     using (var view = new GameView(config, () => runtime.GameWindow))
                     {
+                        openView = view;
+                        runtime.HeightReady = () => view.HeightReady;
                         view.Start();
                         Application.Run(new MainForm(runtime, view, config, path));
                     }

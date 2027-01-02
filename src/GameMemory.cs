@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -13,6 +14,21 @@ namespace FarSeer
     {
         byte[] Read(uint address, int count);
         void Write(uint address, byte[] data);
+    }
+
+    /// <summary>可以读写和暂停的游戏进程。测试时用假的代替。</summary>
+    internal interface IGame : IMemory, IDisposable
+    {
+        uint FindGameDll();
+        bool SuspendOutside(Func<uint, bool> inCode);
+    }
+
+    /// <summary>一次写入的结果。各项功能互不影响：一项不能用，其余照常生效。</summary>
+    public sealed class PatchResult
+    {
+        public bool Height, Wide, Reveal, Text; // 这一项已经是要求的状态
+        public readonly List<string> Problems = new List<string>(); // 内容不符，再试也没用
+        public readonly List<string> Errors = new List<string>();   // 读写失败，可以再试
     }
 
     /// <summary>不认识的版本或内容。此时一个字节都不会写。</summary>
@@ -207,11 +223,14 @@ namespace FarSeer
             if (Enlarged) return true;
             if (BitConverter.ToInt32(memory.Read(module + version.Fonts, 4), 0) > 0) return false;
             foreach (Swap s in large)
-                if (!Same(memory.Read(module + s.At, s.Off.Length), s.Off)) throw Unknown("字库代码", s.At);
+                if (!Same(memory.Read(module + s.At, s.Off.Length), s.Off)) throw Unknown(s.At);
             try { foreach (Swap s in large) Put(s.At, s.On); }
             catch
             {
-                foreach (Swap s in large) Put(s.At, s.Off);
+                foreach (Swap s in large) // 某一处改不回去时，其余的仍要改回去
+                    try { Put(s.At, s.Off); }
+                    catch (Win32Exception) { }
+                    catch (IOException) { }
                 throw;
             }
             return true;
@@ -244,34 +263,52 @@ namespace FarSeer
 
         /// <summary>
         /// 写入镜头高度、横向系数（1 表示不修正）、是否开全图、是否修复文字重叠。默认值即还原成原始字节。
-        /// 先核对全部位置，任何一处不认识就抛异常，一个字节都不写。
+        /// 四项各自核对：某一项有任何一处不认识，这一项就一个字节都不写，不影响其他项。
         /// </summary>
-        public void Apply(float height, float wide, bool reveal = false, bool text = false)
+        public PatchResult Apply(float height, float wide, bool reveal = false, bool text = false)
         {
             if (!(height >= MinHeight && height <= MaxHeight)) throw new ArgumentOutOfRangeException("height");
             if (!(wide >= 1 && wide <= 4)) throw new ArgumentOutOfRangeException("wide");
 
+            var r = new PatchResult();
+            r.Height = Try(r, "视野高度", height != DefaultHeight, () => ApplyHeight(height));
+            r.Wide = Try(r, "宽屏修正", wide > 1, () => ApplyWide(wide));
+            r.Reveal = Try(r, "开全图", reveal, () =>
+            {
+                foreach (Swap s in version.Reveal) Check(s);
+                foreach (Swap s in version.Reveal) Put(s.At, reveal ? s.On : s.Off);
+            });
+            r.Text = Try(r, "文字修复", text, () => ApplyText(text));
+            return r;
+        }
+
+        private static bool Try(PatchResult r, string name, bool wanted, Action write)
+        {
+            try { write(); return true; }
+            catch (UnsupportedGameException ex) { if (wanted) r.Problems.Add(name + "不可用：" + ex.Message); } // 没要求这一项时，别的工具改过也无妨
+            catch (Win32Exception ex) { r.Errors.Add(name + "写入失败：" + ex.Message); }
+            catch (IOException ex) { r.Errors.Add(name + "写入失败：" + ex.Message); }
+            return false;
+        }
+
+        private void ApplyHeight(float height)
+        {
             foreach (uint at in version.Heights)
             {
                 float now = BitConverter.ToSingle(memory.Read(module + at, 4), 0);
-                if (!(now >= MinHeight && now <= MaxHeight)) throw Unknown("镜头高度", at);
+                if (!(now >= MinHeight && now <= MaxHeight)) throw Unknown(at);
             }
+            foreach (uint at in version.Heights) Put(at, BitConverter.GetBytes(height));
+        }
+
+        private void ApplyWide(float wide)
+        {
             byte[] code = memory.Read(module + version.Code, version.Original.Length);
             byte[] constant = memory.Read(module + version.Constant, 4);
-            bool on = Same(code, patched);
-            if (!on && !Same(code, version.Original)) throw Unknown("投影代码", version.Code);
+            if (!Same(code, patched) && !Same(code, version.Original)) throw Unknown(version.Code);
             float old = BitConverter.ToSingle(constant, 0);
             // 空位里只应是 CC；若是我们的常数（上次写到一半）也可以接着用。
-            if (!Same(constant, Padding) && !(old >= 1 && old <= 4)) throw Unknown("投影常数", version.Constant);
-
-            foreach (Swap s in version.Reveal) Check(s, "迷雾代码");
-            bool enlarged = Enlarged; // 扩大时已经换成了 512 版的画字代码，不再动它
-            if (enlarged) { foreach (Swap s in large) if (!Same(memory.Read(module + s.At, s.On.Length), s.On)) throw Unknown("字库代码", s.At); }
-            else Check(version.Text, "文字代码");
-
-            foreach (uint at in version.Heights) Put(at, BitConverter.GetBytes(height));
-            foreach (Swap s in version.Reveal) Put(s.At, reveal ? s.On : s.Off);
-            if (!enlarged) Put(version.Text.At, text ? version.Text.On : version.Text.Off);
+            if (!Same(constant, Padding) && !(old >= 1 && old <= 4)) throw Unknown(version.Constant);
             if (wide > 1)
             {
                 Put(version.Constant, BitConverter.GetBytes(wide)); // 先有常数，再启用指令
@@ -284,10 +321,20 @@ namespace FarSeer
             }
         }
 
-        private void Check(Swap s, string what)
+        private void ApplyText(bool text)
+        {
+            if (Enlarged) // 扩大时已经换成了 512 版的画字代码，不再动它
+            {
+                foreach (Swap s in large) if (!Same(memory.Read(module + s.At, s.On.Length), s.On)) throw Unknown(s.At);
+                return;
+            }
+            Check(version.Text);
+            Put(version.Text.At, text ? version.Text.On : version.Text.Off);
+        }
+        private void Check(Swap s)
         {
             byte[] now = memory.Read(module + s.At, s.Off.Length);
-            if (!Same(now, s.Off) && !Same(now, s.On)) throw Unknown(what, s.At);
+            if (!Same(now, s.Off) && !Same(now, s.On)) throw Unknown(s.At);
         }
 
         private void Put(uint at, byte[] data)
@@ -297,9 +344,9 @@ namespace FarSeer
             if (!Same(memory.Read(module + at, data.Length), data)) throw new IOException("写入后核对不一致：" + at.ToString("X"));
         }
 
-        private static UnsupportedGameException Unknown(string what, uint at)
+        private static UnsupportedGameException Unknown(uint at)
         {
-            return new UnsupportedGameException(what + "处（" + at.ToString("X") + "）已被其它工具改过或内容不符，没有做任何修改");
+            return new UnsupportedGameException("Game.dll 的 " + at.ToString("X") + " 处已被其他工具改过或内容不符");
         }
 
         private static bool Same(byte[] a, byte[] b)
@@ -319,7 +366,7 @@ namespace FarSeer
     }
 
     /// <summary>打开的游戏进程。存在期间游戏处于暂停状态（通常几毫秒），避免改到一半被执行。</summary>
-    internal sealed class GameProcess : IMemory, IDisposable
+    internal sealed class GameProcess : IGame
     {
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -465,13 +512,22 @@ namespace FarSeer
         private float applied = ViewPatch.DefaultHeight; // 该进程当前的高度
         private int heightChanged;          // 高度已写入，但镜头还没移过去
         private bool written;               // 最近一次写入是否成功
-        private string done;                // 已处理（成功或失败）的设置，避免反复尝试
+        private string done;                // 已处理（成功或放弃）的设置，避免反复尝试
+        private string failedJob;           // 最近写入失败的设置，以及连续失败的次数
+        private int failures;
+        internal const int MaxTries = 5;
 
         private volatile string status = "";
-        private volatile bool needsAdmin;
+        private volatile bool needsAdmin, heightReady;
+
+        private enum Outcome { Done, Wait, Failed } // 做完了（或再试也没用）；时机没到；读写失败
+
+        internal Func<int, IGame> Open = id => new GameProcess(id, Launcher.HandleOf(id));
 
         public string Status { get { return status; } }
         public bool NeedsAdmin { get { return needsAdmin; } }
+        /// <summary>这一局游戏里能调节视野高度。不能时，Ctrl+滚轮应当原样交给游戏。</summary>
+        public bool HeightReady { get { return heightReady; } }
 
         public GameView(Config config, Func<IntPtr> gameWindow)
         {
@@ -480,12 +536,13 @@ namespace FarSeer
 
         public void Start() { timer = new Timer(delegate { Refresh(); }, null, 500, 1000); }
 
-        public void SetConfig(Config c) { lock (gate) { config = c; done = null; } }
+        public void SetConfig(Config c) { lock (gate) { config = c; done = null; failures = 0; } }
 
         public void Refresh()
         {
             if (!Monitor.TryEnter(gate)) return; // 上一次还没做完
             try { if (!disposed) Update(); }
+            catch (Exception ex) { Safety.Log("画面功能", ex); status = "出现意外错误，已写入 error.log"; } // 定时器里的异常会让整个程序退出
             finally { Monitor.Exit(gate); }
         }
 
@@ -512,7 +569,7 @@ namespace FarSeer
             IntPtr window = gameWindow();
             int now = 0;
             if (window != IntPtr.Zero) Native.GetWindowThreadProcessId(window, out now);
-            if (now != pid) { pid = now; touched = false; applied = ViewPatch.DefaultHeight; heightChanged = 0; done = null; needsAdmin = false; }
+            if (now != pid) { pid = now; touched = false; applied = ViewPatch.DefaultHeight; heightChanged = 0; done = null; failures = 0; needsAdmin = heightReady = false; }
             if (pid == 0) { status = "已记住设置，点上方“启动游戏”进入后自动生效"; return; }
 
             Native.RECT r;
@@ -522,7 +579,17 @@ namespace FarSeer
             bool reveal = config.RevealMap, text = config.FixText;
             string job = height + "/" + wide + "/" + reveal + "/" + text;
             if (job == done) return;
-            if (Write(height, wide, reveal, text)) done = job;
+            if (job != failedJob) failures = 0;
+            switch (Write(height, wide, reveal, text))
+            {
+                case Outcome.Done: done = job; failures = 0; break;
+                case Outcome.Failed:
+                    failedJob = job;
+                    if (++failures < MaxTries) { status += "；稍后自动重试"; break; }
+                    done = job;
+                    status += "；已试 " + MaxTries + " 次，重新保存设置可再试";
+                    break;
+            }
         }
 
         /// <summary>
@@ -544,7 +611,7 @@ namespace FarSeer
                     lock (gate)
                     {
                         if (disposed) return;
-                        using (var p = new GameProcess(game, Launcher.HandleOf(game)))
+                        using (IGame p = Open(game))
                         {
                             uint module = p.FindGameDll();
                             if (module == 0) continue;
@@ -561,6 +628,7 @@ namespace FarSeer
                 catch (IOException) { }
                 catch (ArgumentException) { return; }         // 游戏已退出
                 catch (InvalidOperationException) { return; }
+                catch (Exception ex) { Safety.Log("扩大字库", ex); return; }
             }
         }
 
@@ -571,41 +639,56 @@ namespace FarSeer
             catch (Win32Exception) { }
         }
 
-        /// <summary>返回 false 表示稍后再试。</summary>
-        private bool Write(float height, float wide, bool reveal, bool text)
+        private Outcome Write(float height, float wide, bool reveal, bool text)
         {
             needsAdmin = written = false;
             try
             {
                 EnterDebug();
-                using (var game = new GameProcess(pid, Launcher.HandleOf(pid)))
+                using (IGame game = Open(pid))
                 {
                     uint module = game.FindGameDll();
-                    if (module == 0) { status = "等待游戏加载"; return false; }
+                    if (module == 0) { status = "等待游戏加载"; return Outcome.Wait; }
                     var patch = new ViewPatch(game, module);
-                    if (!game.SuspendOutside(patch.InCode)) { status = "游戏忙，稍后自动重试"; return false; }
+                    if (!game.SuspendOutside(patch.InCode)) { status = "游戏忙，稍后自动重试"; return Outcome.Wait; }
                     bool changing = height != ViewPatch.DefaultHeight || wide > 1 || reveal || text;
                     touched |= changing;
-                    patch.Apply(height, wide, reveal, text);
-                    touched = changing;
-                    written = true;
-                    if (height != applied) { applied = height; heightChanged = 1; }
-                    status = !changing ? "已还原（" + patch.VersionName + "）"
-                        : "已生效（" + patch.VersionName + "）：高度 " + height + (wide > 1 ? "，宽屏修正 ×" + wide.ToString("0.00") : "") + (reveal ? "，新图开全图" : "") + (!text ? "" : patch.Enlarged ? "，文字修复，字库已扩大" : patch.CanEnlarge ? "，文字修复（字库没扩大，请用“启动游戏”重开游戏）" : "，文字修复");
+                    PatchResult r = patch.Apply(height, wide, reveal, text);
+                    if (r.Errors.Count == 0) touched = changing; // 有没还原成功的，就仍算改过
+                    written = r.Errors.Count == 0 && r.Problems.Count == 0;
+                    heightReady = r.Height;
+                    if (r.Height && height != applied) { applied = height; heightChanged = 1; }
+                    status = Describe(patch, r, changing, height, wide, reveal, text);
+                    return r.Errors.Count == 0 ? Outcome.Done : Outcome.Failed;
                 }
             }
-            catch (UnsupportedGameException ex) { status = ex.Message; }
+            catch (UnsupportedGameException ex) { status = ex.Message; heightReady = false; return Outcome.Done; }
             catch (Win32Exception ex)
             {
+                heightReady = false;
                 needsAdmin = ex.NativeErrorCode == 5 && !debugEnabled;
                 status = needsAdmin ? "这次游戏不是用“启动游戏”打开的。点“以管理员身份重启”即可生效，游戏不用重开" : "无法访问游戏：" + ex.Message;
+                return needsAdmin ? Outcome.Done : Outcome.Failed;
             }
-            catch (IOException ex) { status = ex.Message; }
-            catch (ArgumentException) { status = "等待游戏启动"; return false; }         // 游戏刚好退出
-            catch (InvalidOperationException) { status = "等待游戏启动"; return false; }
-            return true;
+            catch (IOException ex) { status = ex.Message; heightReady = false; return Outcome.Failed; }
+            catch (ArgumentException) { status = "等待游戏启动"; heightReady = false; return Outcome.Wait; }         // 游戏刚好退出
+            catch (InvalidOperationException) { status = "等待游戏启动"; heightReady = false; return Outcome.Wait; }
+            catch (Exception ex) { Safety.Log("画面功能", ex); status = "出现意外错误，已写入 error.log"; heightReady = false; return Outcome.Failed; }
         }
 
+        private static string Describe(ViewPatch patch, PatchResult r, bool changing, float height, float wide, bool reveal, bool text)
+        {
+            var on = new List<string>();
+            if (height != ViewPatch.DefaultHeight && r.Height) on.Add("高度 " + height);
+            if (wide > 1 && r.Wide) on.Add("宽屏修正 ×" + wide.ToString("0.00"));
+            if (reveal && r.Reveal) on.Add("新图开全图");
+            if (text && r.Text) on.Add(patch.Enlarged ? "文字修复，字库已扩大" : patch.CanEnlarge ? "文字修复（字库没扩大，请用“启动游戏”重开游戏）" : "文字修复");
+            var bad = new List<string>(r.Problems);
+            bad.AddRange(r.Errors);
+            string s = (on.Count > 0 ? "已生效" : changing || bad.Count > 0 ? "没有生效" : "已还原") + "（" + patch.VersionName + "）";
+            if (on.Count > 0) s += "：" + string.Join("，", on);
+            return bad.Count == 0 ? s : s + "；" + string.Join("；", bad);
+        }
         public void Dispose()
         {
             if (timer != null) timer.Dispose();
