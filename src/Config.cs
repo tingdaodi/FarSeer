@@ -53,6 +53,11 @@ namespace FarSeer
         public bool FixText { get; set; }
         // 窗口和托盘图标的名称，见 AppIcon.Names。
         public string Icon { get; set; }
+        // 小窗口：风格的名称（见 MiniStyle.Names）、是否固定在桌面上，以及固定时左上角的位置（空表示放在右下角）。
+        public string MiniStyle { get; set; }
+        public bool MiniPinned { get; set; }
+        public int? MiniX { get; set; }
+        public int? MiniY { get; set; }
         // 启动游戏用的程序路径；空表示未找到。
         public string GamePath { get; set; }
         public bool GameWindowed { get; set; }
@@ -110,7 +115,7 @@ namespace FarSeer
             ClickDelayMs = 30;
             ViewHeight = 2000;
             GamePath = "";
-            Icon = "Eye";
+            Icon = "Eye"; MiniStyle = "Eye";
             GridLeft = 0.798; GridTop = 0.817; GridRight = 0.959; GridBottom = 0.960;
             ItemLeft = 0.667; ItemTop = 0.841; ItemRight = 0.718; ItemBottom = 0.972;
             ProcessNames = new[] { "war3" };

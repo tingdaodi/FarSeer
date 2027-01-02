@@ -13,7 +13,7 @@ namespace FarSeer
         public static void Run(Action<object, object, string> eq)
         {
             Exception failure = null;
-            var t = new Thread(() => { try { Saving(eq); ManageProfiles(eq); Pages(eq); Preview(eq); Panel(eq); Check(eq); Dialogs(eq); Inputs(eq); Colors(eq); Calibration(eq); Fit(eq); Diagnostics(eq); } catch (Exception ex) { failure = ex; } });
+            var t = new Thread(() => { try { Saving(eq); ManageProfiles(eq); Pages(eq); Preview(eq); Mini(eq); Check(eq); Dialogs(eq); Inputs(eq); Colors(eq); Calibration(eq); Fit(eq); Diagnostics(eq); } catch (Exception ex) { failure = ex; } });
             t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join();
             eq(null, failure == null ? null : failure.ToString(), "settings form works");
         }
@@ -26,10 +26,10 @@ namespace FarSeer
             return c;
         }
 
-        private static void With(Action<MainForm, Runtime, string> body)
+        private static void With(Action<MainForm, Runtime, string> body, Action<Config> prepare = null)
         {
             string path = Path.Combine(Path.GetTempPath(), "FarSeer.form." + Guid.NewGuid().ToString("N") + ".json");
-            Config c = Sample();
+            Config c = Sample(); if (prepare != null) prepare(c);
             try
             {
                 using (var runtime = new Runtime(c))
@@ -208,37 +208,141 @@ namespace FarSeer
             eq(c2.Validate(null).Count > 0, new KeyMap(c2).Clash("Alt+Q"), "clash agrees with the check before saving");
         }
 
-        private static void Panel(Action<object, object, string> eq)
+        /// <summary>小窗口：三种风格在各种状态下都放得下，操作和主窗口一致，固定和位置会记住。</summary>
+        private static void Mini(Action<object, object, string> eq)
+        {
+            Func<Rectangle[]> areas = MiniForm.Areas;
+            var area = new Rectangle(-9000, -9000, 1920, 1040);
+            MiniForm.Areas = () => new[] { area }; // 不出现在屏幕上
+            try { MiniLooks(eq); MiniUse(eq, area); }
+            finally { MiniForm.Areas = areas; }
+
+            var screen = new Rectangle(0, 0, 1920, 1040); var all = new[] { screen, new Rectangle(1920, 0, 1000, 1000) }; var size = new Size(300, 150); int n = Ui.S(12);
+            eq(true, screen.Contains(new Rectangle(MiniForm.Place(new Point(1915, 1075), size, screen), size)), "mini stays above the taskbar");
+            eq(true, screen.Contains(new Rectangle(MiniForm.Place(new Point(3, 2), size, screen), size)), "mini stays on screen at the top left");
+            eq(new Point(0, 890), MiniForm.Snap(new Rectangle(n, 890 - n, 300, 150), all), "mini snaps to the corner");
+            eq(new Point(n + 1, 500), MiniForm.Snap(new Rectangle(n + 1, 500, 300, 150), all), "mini stays where it is when far from the edges");
+            eq(new Point(1920, 500), MiniForm.Snap(new Rectangle(1920 + n, 500, 300, 150), all), "mini snaps on the other screen");
+            eq(new Point(2620, 850), MiniForm.Inside(new Rectangle(5000, 5000, 300, 150), all), "mini comes back to the nearest screen");
+            eq(new Point(1432, 996), MiniForm.Keep(new Rectangle(1620, 890, 300, 150), new Size(488, 44), all), "mini keeps its right and bottom edges");
+            eq(new Point(10, 20), MiniForm.Keep(new Rectangle(10, 20, 300, 150), new Size(488, 44), all), "mini keeps its left and top edges");
+            eq("Eye,Eye,Bar", MiniStyle.Valid(null) + "," + MiniStyle.Valid("?") + "," + MiniStyle.Valid("Bar"), "unknown mini style falls back");
+        }
+
+        internal static PanelState MiniState(Mood mood, bool running, Health view, string key, params string[] names)
+        {
+            string title = mood == Mood.On ? "改键已开启" : mood == Mood.Off ? "改键已暂停" : mood == Mood.Wait ? "聊天中，已暂停" : "改键无法生效";
+            string hint = mood == Mood.On ? "按 " + key + " 暂停" : mood == Mood.Off ? "进图后按 " + key + " 开启" : mood == Mood.Wait ? "误判时按 " + key + " 恢复" : "游戏以管理员身份运行";
+            return new PanelState { Mood = mood, On = mood == Mood.On, Free = true, Running = running, View = view, Title = title, Hint = hint, Key = key, Active = names[0], Profiles = names.Select(x => new System.Collections.Generic.KeyValuePair<string, string>(x, "")).ToList() };
+        }
+
+        private static void MiniLooks(Action<object, object, string> eq)
+        {
+            foreach (string style in MiniStyle.Names)
+                foreach (string key in new[] { "Home", "Ctrl+Alt+Home" })
+                    foreach (string[] names in new[] { new[] { "默认" }, new[] { "默认", "五虎将后传", "侠客行" }, new[] { new string('长', 40), "乙" }, new[] { "1", "2", "3", "4", "5", "6", "7", "8" } })
+                        foreach (Mood mood in Enum.GetValues(typeof(Mood)))
+                            foreach (int game in new[] { 0, 1, 2 }) // 没运行、正常、没生效
+                            {
+                                PanelState s = MiniState(mood, game > 0, game == 2 ? Health.Bad : Health.Good, key, names);
+                                using (var f = new MiniForm(style, true, () => s, new MiniActions()))
+                                {
+                                    string at = style + " " + mood + " " + game + " " + names.Length + " " + key;
+                                    MiniButton[] b = f.Controls.OfType<MiniButton>().ToArray();
+                                    eq(true, b.All(x => f.ClientRectangle.Contains(x.Bounds)), "mini buttons inside: " + at);
+                                    eq(false, b.Any(x => b.Any(y => x != y && x.Bounds.IntersectsWith(y.Bounds))), "mini buttons apart: " + at);
+                                    eq(false, b.Any(x => x.Bounds.IntersectsWith(f.TitleAt) || x.Bounds.IntersectsWith(f.HintAt)), "mini words not covered: " + at);
+                                    eq(true, b.All(x => x.AccessibleName.Length > 0), "mini buttons named: " + at);
+                                    string cut = string.Join(",", b.Where(x => x.Kind != MiniKind.Name && x.Shown.Length > 0 && Ui.Measure(x.Shown, Fonts.Get(Fonts.Body, x.Kind == MiniKind.Gold || x.Kind == MiniKind.Tab), int.MaxValue, TextFormatFlags.SingleLine).Width > x.Width).Select(x => x.Shown));
+                                    eq("", cut + (f.WordsFit ? "" : f.State.Title + "/" + f.State.Hint), "mini words fit: " + at);
+                                    bool wantsHelp = mood == Mood.Bad || game == 2;
+                                    eq(wantsHelp, b.Any(x => x.Text == "重启" || x.Text == "以管理员重启" || x.Text == "查看原因" || x.Text == "画面功能异常"), "mini offers help when something is wrong: " + at);
+                                    f.Picture().Dispose();
+                                }
+                            }
+            foreach (string style in MiniStyle.Names)
+            {
+                MiniColors c = MiniColors.Of(style);
+                foreach (Color back in new[] { c.Top, c.Bottom })
+                {
+                    Contrast(eq, c.Ink, back, 4.5, "mini text " + style); Contrast(eq, c.Soft, back, 4.5, "mini hint " + style); Contrast(eq, c.Icon, back, 3, "mini icon " + style);
+                    foreach (Color m in c.Moods) Contrast(eq, m, back, 3, "mini state " + style);
+                }
+                Contrast(eq, c.Edge, c.Bottom, 3, "mini button edge " + style);
+            }
+        }
+
+        private static void MiniUse(Action<object, object, string> eq, Rectangle area)
         {
             With((form, runtime, path) =>
             {
                 form.AskName = (title, old, copy) => new MainForm.NameAnswer { Name = "乙" }; form.NewProfile();
-                using (TrayPanel p = form.NewPanel())
+                string first = runtime.Engine.Config.Profiles[0].Name;
+                Func<string, MiniButton> named = name => form.Mini.Controls.OfType<MiniButton>().Single(b => b.AccessibleName.StartsWith(name));
+                eq(null, form.Mini, "no mini window by default");
+
+                form.GoMini();
+                eq("False,True,True,True", form.Visible + "," + form.Mini.Visible + "," + form.Mini.Pinned + "," + Saved(path).MiniPinned, "switched to the mini window and remembered");
+                eq("Eye", form.Mini.Style, "default mini style");
+                eq(new Point(area.Right - form.Mini.Width - Ui.S(16), area.Bottom - form.Mini.Height - Ui.S(16)), form.Mini.Location, "mini starts at the bottom right");
+                Styled(eq, form.Mini);
+                eq(false, form.Mini.Controls.OfType<MiniButton>().Any(b => b.TabStop), "pinned buttons never take the focus");
+                eq("3,True", SendMessage(form.Mini.Handle, 0x21, form.Mini.Handle, (IntPtr)0x02010001) + "," + ((GetWindowLong(form.Mini.Handle, -20) & 0x08000000) != 0), "clicking the pinned window does not activate it");
+
+                named("下一个方案").AccessibilityObject.DoDefaultAction(); eq(first + "," + first, runtime.Engine.Config.ActiveProfile + "," + named("方案：").Text, "next profile from the mini window");
+                named("上一个方案").AccessibilityObject.DoDefaultAction(); eq("乙", runtime.Engine.Config.ActiveProfile, "previous profile from the mini window");
+                bool on = runtime.Engine.On; float lid = form.Mini.Lid;
+                named((on ? "暂停" : "开启") + "（").AccessibilityObject.DoDefaultAction(); eq(!on, runtime.Engine.On, "remapping flipped from the mini window");
+                eq(1, form.Mini.Controls.OfType<MiniButton>().Count(b => b.AccessibleName.StartsWith((on ? "开启" : "暂停") + "（")), "mini button follows");
+                DateTime end = DateTime.Now.AddSeconds(3); while (form.Mini.Lid != (on ? 0.42F : 1F) && DateTime.Now < end) { Application.DoEvents(); Thread.Sleep(10); }
+                eq(on ? 0.42F : 1F, form.Mini.Lid, "the eye settles");
+                form.GameRunning = () => true; form.Mini.Reload(); eq(0, form.Mini.Controls.OfType<MiniButton>().Count(b => b.Text == "启动游戏"), "cannot start the game twice from the mini window"); form.GameRunning = () => false;
+
+                MiniForm same = form.Mini; Point corner = new Point(same.Right, same.Bottom);
+                foreach (string style in new[] { "Bar", "White", "Eye" })
                 {
-                    p.StartPosition = FormStartPosition.Manual; p.Location = new Point(-5000, -5000); p.Show();
-                    Styled(eq, p);
-                    Func<string, FlatButton> row = name => All(p).OfType<FlatButton>().Single(b => b.Look == Look.Nav && b.Text == name);
-                    string first = runtime.Engine.Config.Profiles[0].Name;
-                    eq("False,True", row(first).Selected + "," + row("乙").Selected, "panel marks the current profile");
-                    row(first).PerformClick();
-                    eq(first, runtime.Engine.Config.ActiveProfile, "profile switched from panel"); eq("True,False", row(first).Selected + "," + row("乙").Selected, "mark follows");
-
-                    bool on = runtime.Engine.On;
-                    Find<Button>(p, on ? "暂停（" : "开启（").PerformClick(); eq(!on, runtime.Engine.On, "remapping flipped from panel");
-                    eq(1, All(p).OfType<Button>().Count(b => b.Text.StartsWith(on ? "开启（" : "暂停（")), "panel button follows");
-
-                    // 有未保存的修改：先叫回主窗口再问，选“取消”就不切换。
-                    Find<CheckBox>(form, "鼠标锁定").Checked = false; form.Hide();
-                    bool seen = false; form.AskSave = () => { seen = form.Visible; return DialogResult.Cancel; };
-                    row("乙").PerformClick();
-                    eq("True," + first, seen + "," + runtime.Engine.Config.ActiveProfile, "asks in the main window before switching");
-                    form.AskSave = () => DialogResult.No;
+                    form.ChooseMiniStyle(style);
+                    eq(style + "," + style + ",True," + corner, form.Mini.Style + "," + Saved(path).MiniStyle + "," + (same == form.Mini) + "," + new Point(same.Right, same.Bottom), "style changed in place: " + style);
+                    eq(form.Mini.Location, new Point(Saved(path).MiniX.Value, Saved(path).MiniY.Value), "place remembered: " + style);
+                    eq(style, MiniStyle.Names[form.Mini.Choices.Items.Cast<ToolStripItem>().ToList().FindIndex(i => i is ToolStripMenuItem && ((ToolStripMenuItem)i).Checked)], "current style marked in the menu");
                 }
-                form.Close();
+
+                // 有未保存的修改：先叫回主窗口再问，选“取消”就不切换。
+                Find<CheckBox>(form, "鼠标锁定").Checked = false;
+                bool seen = false; form.AskSave = () => { seen = form.Visible; return DialogResult.Cancel; };
+                named("下一个方案").AccessibilityObject.DoDefaultAction();
+                eq("True,乙", seen + "," + runtime.Engine.Config.ActiveProfile, "asks in the main window before switching");
+                form.AskSave = () => DialogResult.No;
+
+                Point at = form.Mini.Location;
+                form.PinMini(false); eq("False,False," + at, form.Mini.Pinned + "," + Saved(path).MiniPinned + "," + form.Mini.Location, "unpinned in place");
+                eq(true, form.Mini.Controls.OfType<MiniButton>().All(b => b.TabStop), "keyboard works while not pinned");
+                form.PinMini(true); eq("True,True," + at, form.Mini.Pinned + "," + Saved(path).MiniPinned + "," + form.Mini.Location, "pinned in place");
+                form.Hide(); named("打开主窗口").AccessibilityObject.DoDefaultAction();
+                eq("True,True,False", form.Visible + "," + (form.Mini == null) + "," + Saved(path).MiniPinned, "back to the main window");
+                form.GoMini(); named("收进托盘").AccessibilityObject.DoDefaultAction();
+                eq("False,True,False", form.Visible + "," + (form.Mini == null) + "," + Saved(path).MiniPinned, "closed into the tray");
+
+                form.GoMini(); form.Close();
+                eq("True,True", form.IsDisposed + "," + Saved(path).MiniPinned, "stays pinned after quitting");
             });
-            var screen = new Rectangle(0, 0, 1920, 1040); var panel = new Size(300, 400);
-            eq(true, screen.Contains(new Rectangle(TrayPanel.Place(new Point(1915, 1075), panel, screen), panel)), "panel stays above the taskbar");
-            eq(true, screen.Contains(new Rectangle(TrayPanel.Place(new Point(3, 2), panel, screen), panel)), "panel stays on screen at the top left");
+            With((form, runtime, path) =>
+            {
+                eq("False,True," + new Point(-8000, -8500), form.Visible + "," + (form.Mini != null && form.Mini.Pinned) + "," + form.Mini.Location, "starts as the mini window where it was");
+                form.Mini.Controls.OfType<MiniButton>().Single(b => b.AccessibleName == "打开主窗口").AccessibilityObject.DoDefaultAction();
+                eq(true, form.Visible && form.Height > Ui.S(500), "main window opens at full size afterwards: " + form.Size);
+                form.Close(); eq(true, form.IsDisposed, "closes normally");
+            }, c => { c.MiniPinned = true; c.MiniX = -8000; c.MiniY = -8500; });
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr h, int i);
+
+        private static void Contrast(Action<object, object, string> eq, Color a, Color b, double need, string name)
+        {
+            Func<Color, double> light = c => { double[] v = new[] { c.R, c.G, c.B }.Select(x => x / 255.0).Select(x => x <= 0.03928 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4)).ToArray(); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+            double p = light(a), q = light(b), r = (Math.Max(p, q) + 0.05) / (Math.Min(p, q) + 0.05);
+            eq(true, r >= need, "contrast of " + name + ": " + r.ToString("0.00") + ", needs " + need);
         }
         private static void Check(Action<object, object, string> eq)
         {
@@ -316,7 +420,7 @@ namespace FarSeer
         private static void Styled(Action<object, object, string> eq, Form f)
         {
             // 用来排版和显示文字的系统控件可以直接用；能操作的要用包装过的。
-            Type[] plain = { typeof(Label), typeof(Panel), typeof(PictureBox), typeof(TableLayoutPanel), typeof(FlowLayoutPanel) };
+            Type[] plain = { typeof(Label), typeof(System.Windows.Forms.Panel), typeof(PictureBox), typeof(TableLayoutPanel), typeof(FlowLayoutPanel) };
             foreach (Control c in All(f))
             {
                 string name = f.Text + ": " + c.GetType().Name + " \"" + c.Text + "\"";
@@ -363,8 +467,7 @@ namespace FarSeer
         /// <summary>文字和底色的对比度，以及高对比度模式。</summary>
         private static void Colors(Action<object, object, string> eq)
         {
-            Func<Color, double> light = c => { double[] v = new[] { c.R, c.G, c.B }.Select(x => x / 255.0).Select(x => x <= 0.03928 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4)).ToArray(); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
-            Action<Color, Color, double, string> check = (a, b, need, name) => { double x = light(a), y = light(b), r = (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05); eq(true, r >= need, "contrast of " + name + ": " + r.ToString("0.00") + ", needs " + need); };
+            Action<Color, Color, double, string> check = (a, b, need, name) => Contrast(eq, a, b, need, name);
             bool was = Ui.HighContrast;
             try
             {
