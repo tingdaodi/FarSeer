@@ -6,4 +6,4 @@ using System.Reflection;
 // 三行一起改。最后一行是完整版本号，预发布版带后缀，和 Git 标签一致；规则见 docs/versioning.md。
 [assembly: AssemblyVersion("4.0.0.0")]
 [assembly: AssemblyFileVersion("4.0.0.0")]
-[assembly: AssemblyInformationalVersion("4.0.0-rc.1")]
+[assembly: AssemblyInformationalVersion("4.0.0")]

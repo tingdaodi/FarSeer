@@ -10,7 +10,7 @@
 
 ![FarSeer V4.0 主界面](docs/screenshot.png)
 
-*V4.0 的键位页。[V3.16 稳定版](#版本选择)是单页界面。*
+*V4.0 的键位页。习惯单页界面的，可以用 [V3.16](#版本选择)。*
 
 > [!WARNING]
 > **仅供单机和本地游戏使用，请勿用于联机对战。**
@@ -20,9 +20,9 @@
 
 | 版本 | 适合 | 界面 |
 |---|---|---|
-| [**V3.16**](https://github.com/tingdaodi/FarSeer/releases/tag/v3.16.0) | 想要**稳定**，推荐多数人使用 | 单页，所有设置在一个窗口里 |
+| [**V4.0**](https://github.com/tingdaodi/FarSeer/releases/tag/v4.0.0) | **推荐多数人使用**：全新界面、键盘预览和小窗口 | 左侧导航，卡片和开关 |
 | [**V3.17**](https://github.com/tingdaodi/FarSeer/releases/tag/v3.17.0) | 想用方案直达键和一键自检，习惯传统样式 | 顶部标签，分为四页 |
-| [**V4.0.0-rc.1**](https://github.com/tingdaodi/FarSeer/releases/tag/v4.0.0-rc.1)（候选版） | 想抢先试用**全新界面**、键盘预览和小窗口 | 左侧导航，卡片和开关 |
+| [**V3.16**](https://github.com/tingdaodi/FarSeer/releases/tag/v3.16.0) | 习惯单页界面，想要用得最久的稳定版 | 单页，所有设置在一个窗口里 |
 
 - 版本号带 `alpha`、`beta`、`rc` 的是预发布版，可以使用，但可能还有问题，见[版本规范](docs/versioning.md)。
 - 各版本的设置通用，可以随时更换。V3.16 不认识直达键，在 V3.16 里保存设置后，直达键要重新设。
