@@ -24,7 +24,7 @@ namespace FarSeer
 
         public readonly List<string> Clicks = new List<string>();
         public int Frames, EventFrames, PolledFrames; // 总帧数、画面里指针停在按钮上的帧数（按事件画 / 按实时位置画）
-        public volatile bool Stop, Freeze;
+        public volatile bool Stop, Freeze, Frozen; // Frozen：确实已经卡住
         public int PlaceUs = 200;
         private long cursor;
         private readonly Queue<int[]> ring = new Queue<int[]>();
@@ -88,7 +88,8 @@ namespace FarSeer
                 if (Hit(drawnX, drawnY) >= 0) EventFrames++;
                 if (Hit((int)c, (int)(c >> 32)) >= 0) PolledFrames++;
                 Thread.Sleep(frameMs);
-                while (Freeze && !Stop) Thread.Sleep(5);
+                while (Freeze && !Stop) { Frozen = true; Thread.Sleep(5); }
+                Frozen = false;
             }
             DestroyHandle();
         }
@@ -126,9 +127,9 @@ namespace FarSeer
             else eq(true, pump.EventFrames <= n / 20 && pump.PolledFrames <= n / 20, "click: pointer practically never drawn on a button");
 
             // 游戏卡住时不点击，恢复后也不会补点
-            pump.Freeze = true; Thread.Sleep(60); pump.Clicks.Clear();
+            pump.Freeze = true; eq(true, SpinWait.SpinUntil(() => pump.Frozen, 5000), "click: stand-in frozen"); pump.Clicks.Clear();
             eq("游戏没有响应", GameClick.At(pump.Handle, FakePump.Button(3), world, pump.Place, p => true), "click: frozen game");
-            pump.Freeze = false; Thread.Sleep(80);
+            pump.Freeze = false; SpinWait.SpinUntil(() => !pump.Frozen, 5000); Thread.Sleep(80);
             lock (pump.Clicks) eq(0, pump.Clicks.Count, "click: nothing fires after the game recovers");
             bool sent = false;
             eq("指针未到位", GameClick.At(pump.Handle, FakePump.Button(3), world, p => { sent = true; return false; }, p => true), "click: pointer not in place");

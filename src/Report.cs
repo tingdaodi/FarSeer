@@ -42,13 +42,18 @@ namespace FarSeer
         {
             if (!File.Exists(exe)) return "没有找到 War3.exe";
             string dll = Path.Combine(Path.GetDirectoryName(exe), "Game.dll");
-            if (!File.Exists(dll)) return "目录里没有 Game.dll";
+            return File.Exists(dll) ? "Game.dll " + DllVersion(dll) : "目录里没有 Game.dll";
+        }
+
+        /// <summary>文件版本，例如 1.27.0.52240；读不到时是“版本未知”。</summary>
+        internal static string DllVersion(string dll)
+        {
             try
             {
                 FileVersionInfo v = FileVersionInfo.GetVersionInfo(dll);
-                return "Game.dll " + v.FileMajorPart + "." + v.FileMinorPart + "." + v.FileBuildPart + "." + v.FilePrivatePart;
+                return v.FileVersion == null ? "版本未知" : v.FileMajorPart + "." + v.FileMinorPart + "." + v.FileBuildPart + "." + v.FilePrivatePart;
             }
-            catch (IOException) { return "读不到 Game.dll 的版本"; }
+            catch (IOException) { return "版本未知"; }
         }
 
         private static string Resolution()

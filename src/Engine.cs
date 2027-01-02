@@ -8,6 +8,7 @@ namespace FarSeer
         void ClickCell(int cell, bool releaseShift, bool smart);
         void UseItem(int slot, bool releaseShift, bool smart);
         void NextProfile();
+        void UseProfile(string name);
         void TypeCheat();
         void PreviewCells();
         void CalibrationPoint();
@@ -32,6 +33,7 @@ namespace FarSeer
 
         private Config cfg;
         private KeyCombo[] grid, items;
+        private List<KeyValuePair<string, KeyCombo>> direct; // 方案名和它的直达键
         private KeyCombo toggle, allyKey, enemyKey, profileKey, cheatKey;
         private bool on, chat, calibrating, typing, holdAlly, holdEnemy;
         private long learnUntil;
@@ -59,12 +61,18 @@ namespace FarSeer
             var e = KeyCombo.Parse(c.EnemyBarKey);
             var n = KeyCombo.Parse(c.NextProfileKey);
             var ch = KeyCombo.Parse(c.CheatKey);
+            var d = new List<KeyValuePair<string, KeyCombo>>();
+            foreach (var p in c.DirectKeys())
+            {
+                KeyCombo k = KeyCombo.Parse(p.Value);
+                if (k != null) d.Add(new KeyValuePair<string, KeyCombo>(p.Key, k));
+            }
             lock (gate)
             {
                 // 设置没变时保留游戏中用热键切换过的血条状态。
                 if (cfg == null || cfg.HoldAllyBar != c.HoldAllyBar) holdAlly = c.HoldAllyBar;
                 if (cfg == null || cfg.HoldEnemyBar != c.HoldEnemyBar) holdEnemy = c.HoldEnemyBar;
-                cfg = c; grid = g; items = it; toggle = t; allyKey = a; enemyKey = e; profileKey = n; cheatKey = ch;
+                cfg = c; direct = d; grid = g; items = it; toggle = t; allyKey = a; enemyKey = e; profileKey = n; cheatKey = ch;
                 learnUntil = 0;
             }
         }
@@ -182,6 +190,8 @@ namespace FarSeer
             if (enemyKey != null && enemyKey.Matches(vk, ctrl, alt, shift, false)) { holdEnemy = !holdEnemy; return true; }
 
             if (profileKey != null && profileKey.Matches(vk, ctrl, alt, shift, false)) { actions.NextProfile(); return true; }
+            foreach (var d in direct)
+                if (d.Value.Matches(vk, ctrl, alt, shift, false)) { actions.UseProfile(d.Key); return true; }
 
             // 先找完全一致的绑定，再允许多按 Shift，避免 Shift+Q 被 Q 抢走。
             // 最后一轮：多按着 Ctrl 且该格开了智能施法，表示这次用普通施法。数字键除外，Ctrl+数字是编队。

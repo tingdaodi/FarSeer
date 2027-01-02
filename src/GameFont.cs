@@ -14,6 +14,10 @@ namespace FarSeer
         public const string RegistryKey = @"Software\Blizzard Entertainment\Warcraft III";
         public const string Entry = @"Fonts\dfst-m3u.ttf"; // 中文版界面用的字体
         private const string Switch = "Allow Local Files", Archive = "t.mpq", Trigger = "(teen)";
+
+        /// <summary>换过字体后，游戏还会不会加载它：需要 (teen) 文件和注册表开关都在。</summary>
+        public static bool Loads(string directory, string registryKey) { return File.Exists(Path.Combine(directory, Trigger)) && ReadSwitch(registryKey) == 1; }
+
         private const string Mark = "FarSeer font"; // 写在 t.mpq 和 (teen) 里，用来认出自己建的文件
         private const int NoteAt = 32, NoteSize = 256;
 

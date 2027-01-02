@@ -15,6 +15,10 @@ namespace FarSeer
         public bool[] SmartGrid { get; set; }
         public bool[] SmartItems { get; set; }
         public bool LearnRemap { get; set; }
+        // 游戏里按这个键直接切到本方案；空表示没有。
+        public string DirectKey { get; set; }
+
+        public Profile() { DirectKey = ""; }
     }
 
     /// <summary>全部设置。以明文 JSON 存放在程序旁边的 config.json。</summary>
@@ -27,7 +31,8 @@ namespace FarSeer
         // 智能施法：对应格子触发后，自动在鼠标位置点左键。
         public bool[] SmartGrid { get; set; }
         public bool[] SmartItems { get; set; }
-        // 上面几项是当前方案的内容；所有方案保存在 Profiles。
+        public string DirectKey { get; set; }
+        // 上面几项和 LearnRemap 是当前方案的内容；所有方案保存在 Profiles。
         public string ActiveProfile { get; set; }
         public List<Profile> Profiles { get; set; }
         public string ToggleKey { get; set; }
@@ -87,6 +92,7 @@ namespace FarSeer
             Items = new[] { "Alt+Q", "Alt+W", "Alt+A", "Alt+S", "Alt+Z", "Alt+X" };
             SmartGrid = new bool[12];
             SmartItems = new bool[6];
+            DirectKey = "";
             ToggleKey = "Home";
             NextProfileKey = "Ctrl+Home";
             CheatKey = "Ctrl+End";
@@ -122,7 +128,7 @@ namespace FarSeer
         {
             return new Profile
             {
-                Name = name, LearnRemap = LearnRemap,
+                Name = name, LearnRemap = LearnRemap, DirectKey = DirectKey,
                 Grid = (string[])Grid.Clone(), Items = (string[])Items.Clone(),
                 SmartGrid = (bool[])SmartGrid.Clone(), SmartItems = (bool[])SmartItems.Clone()
             };
@@ -144,7 +150,25 @@ namespace FarSeer
                 throw new InvalidDataException("方案“" + name + "”内容不完整");
             Grid = (string[])p.Grid.Clone(); Items = (string[])p.Items.Clone();
             SmartGrid = (bool[])p.SmartGrid.Clone(); SmartItems = (bool[])p.SmartItems.Clone();
-            LearnRemap = p.LearnRemap; ActiveProfile = name;
+            LearnRemap = p.LearnRemap; DirectKey = p.DirectKey ?? ""; ActiveProfile = name;
+        }
+
+        /// <summary>改名。已有同名方案时不改，返回 false。</summary>
+        public bool Rename(string from, string to)
+        {
+            Profile p = Find(from);
+            if (p == null || string.IsNullOrWhiteSpace(to) || Find(to) != null) return false;
+            p.Name = to;
+            if (ActiveProfile == from) ActiveProfile = to;
+            return true;
+        }
+
+        /// <summary>每个方案的直达键。当前方案以正在编辑的值为准。</summary>
+        public IEnumerable<KeyValuePair<string, string>> DirectKeys()
+        {
+            if (Profiles == null) yield break;
+            foreach (Profile p in Profiles)
+                if (p != null) yield return new KeyValuePair<string, string>(p.Name, p.Name == ActiveProfile ? DirectKey : p.DirectKey);
         }
 
         public string ToJson() { return new JavaScriptSerializer().Serialize(this); }
@@ -158,6 +182,7 @@ namespace FarSeer
         {
             var p = new JavaScriptSerializer().Deserialize<Profile>(File.ReadAllText(path, Encoding.UTF8));
             if (p == null || string.IsNullOrWhiteSpace(p.Name)) throw new InvalidDataException("这不是有效的方案文件");
+            p.DirectKey = ""; // 可能和这里已有的按键冲突，由用户自己设
             return p;
         }
 
@@ -205,8 +230,33 @@ namespace FarSeer
             check("全图秘籍", CheatKey);
             check("友军血条", AllyBarKey);
             check("敌军血条", EnemyBarKey);
+            foreach (var d in DirectKeys()) check("直达方案“" + d.Key + "”", d.Value);
             if (string.IsNullOrWhiteSpace(ToggleKey)) errors.Add("改键总开关不能为空");
+            if (errors.Count == 0) CheckOtherProfiles(errors);
             return errors;
+        }
+
+        /// <summary>直达键在每个方案里都有效，所以也不能和其他方案的格子相同，否则切过去以后那一格就按不出来。</summary>
+        private void CheckOtherProfiles(List<string> errors)
+        {
+            foreach (var d in DirectKeys())
+            {
+                KeyCombo direct = KeyCombo.Parse(d.Value);
+                if (direct == null) continue;
+                foreach (Profile p in Profiles)
+                {
+                    if (p == null || p.Name == ActiveProfile) continue; // 当前方案前面已经查过
+                    foreach (string[] keys in new[] { p.Grid, p.Items })
+                        foreach (string text in keys ?? new string[0])
+                        {
+                            KeyCombo k;
+                            try { k = KeyCombo.Parse(text); }
+                            catch (FormatException) { continue; } // 切到那个方案时会提示
+                            if (k != null && k.ToString() == direct.ToString())
+                                errors.Add(direct + " 是方案“" + d.Key + "”的直达键，但方案“" + p.Name + "”的格子也在用它");
+                        }
+                }
+            }
         }
 
         /// <summary>读取配置。文件损坏时保留副本并使用默认值，原因写入 problem。</summary>

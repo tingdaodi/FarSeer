@@ -23,7 +23,8 @@ namespace FarSeer
         public event Action<bool> Toggled;
         /// <summary>校准时记录的鼠标位置（占游戏画面宽高的比例）。</summary>
         public event Action<double, double> Calibrated;
-        public event Action ProfileRequested;
+        /// <summary>要切换到的方案名；null 表示下一个。</summary>
+        public event Action<string> ProfileRequested;
         /// <summary>按住 Ctrl 滚动滚轮的格数，向前为正。</summary>
         public event Action<int> HeightRequested;
         /// <summary>现在能不能调节视野高度。不能时 Ctrl+滚轮原样交给游戏。</summary>
@@ -41,6 +42,8 @@ namespace FarSeer
 
         private IntPtr lastForeground, gameWindow, lastGame;
         private volatile bool active, suppressMove, gameElevated;
+        private bool lastMinimized;
+        internal Func<IntPtr> Foreground = Native.GetForegroundWindow; // 测试时替换
         private bool allyHeld, enemyHeld, clipped;
         private bool rehook, pausedWarned, toggleWasDown;
         private bool awaitingToggleUp; // 代为切换时总开关还按着，等它松开
@@ -69,6 +72,8 @@ namespace FarSeer
         }
 
         public bool GameActive { get { return active; } }
+        /// <summary>键盘和鼠标钩子都装上了。</summary>
+        public bool HooksReady { get { return keyHook != IntPtr.Zero && mouseHook != IntPtr.Zero; } }
         /// <summary>最近一次出现在前台的游戏窗口，没有则为 0。</summary>
         public IntPtr GameWindow { get { return lastGame; } }
         /// <summary>游戏权限高于本工具，此时系统会阻止改键。</summary>
@@ -193,13 +198,15 @@ namespace FarSeer
 
         private void RefreshActive()
         {
-            IntPtr fg = Native.GetForegroundWindow();
-            if (fg == lastForeground) return;
-            lastForeground = fg;
+            IntPtr fg = Foreground();
+            // 全屏游戏最小化后，几秒内系统仍可能把它当作前台。此时人已经离开游戏，不能再拦按键。
+            bool minimized = fg != IntPtr.Zero && Native.IsIconic(fg);
+            if (fg == lastForeground && minimized == lastMinimized) return;
+            lastForeground = fg; lastMinimized = minimized;
 
             int pid = 0;
             bool isGame = false;
-            if (fg != IntPtr.Zero)
+            if (fg != IntPtr.Zero && !minimized)
             {
                 Native.GetWindowThreadProcessId(fg, out pid);
                 string name = Native.ProcessName(pid);
@@ -391,7 +398,7 @@ namespace FarSeer
             }
         }
 
-        private bool StillInGame() { return active && Native.GetForegroundWindow() == gameWindow; }
+        private bool StillInGame() { return active && Native.GetForegroundWindow() == gameWindow && !Native.IsIconic(gameWindow); }
 
         private void Enqueue(Action job)
         {
@@ -411,10 +418,12 @@ namespace FarSeer
         // 包裹栏同样用点击触发，不依赖小键盘和 NumLock。
         void IActions.UseItem(int slot, bool releaseShift, bool smart) { ((IActions)this).ClickCell(12 + slot, releaseShift, smart); }
 
-        void IActions.NextProfile()
+        void IActions.NextProfile() { ((IActions)this).UseProfile(null); }
+
+        void IActions.UseProfile(string name)
         {
             var h = ProfileRequested;
-            if (h != null) Safety.Background(() => h());
+            if (h != null) Safety.Background(() => h(name));
         }
 
         void IActions.TypeCheat()

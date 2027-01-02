@@ -34,6 +34,7 @@ namespace FarSeer
                 using (var form = new MainForm(runtime, view, c, path))
                 using (var menu = form.TrayMenu())
                 {
+                    form.AskSave = () => { throw new InvalidOperationException("unexpected save prompt; saved: " + runtime.Engine.Config.ToJson() + " shown: " + form.FromUi().ToJson()); };
                     eq(true, form.Text.Contains(AppInfo.Version + " "), "version in title");
                     Open(menu);
                     Func<string, ToolStripMenuItem> item = s => menu.Items.OfType<ToolStripMenuItem>().Single(i => i.Text.StartsWith(s));

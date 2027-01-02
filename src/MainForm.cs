@@ -57,7 +57,7 @@ namespace FarSeer
         private Config config;
 
         private readonly KeyBox[] grid = new KeyBox[12], items = new KeyBox[6];
-        private readonly KeyBox toggle = new KeyBox(), ally = new KeyBox(), enemy = new KeyBox(), nextProfile = new KeyBox(), cheat = new KeyBox();
+        private readonly KeyBox toggle = new KeyBox(), ally = new KeyBox(), enemy = new KeyBox(), nextProfile = new KeyBox(), cheat = new KeyBox(), direct = new KeyBox(); // direct：直达当前方案
         private readonly CheckBox[] smartGrid = new CheckBox[12], smartItems = new CheckBox[6];
         private readonly ComboBox profiles = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200, Anchor = AnchorStyles.Left };
         private readonly CheckBox holdAlly = Check("自动按住友军血条键 [");
@@ -74,9 +74,9 @@ namespace FarSeer
         private readonly NumericUpDown viewHeight = new NumericUpDown { Minimum = ViewPatch.MinHeight, Maximum = ViewPatch.MaxHeight, Increment = 50, Width = 80 };
         private readonly CheckBox viewWheel = Check("游戏里用 Ctrl+滚轮调节");
         private readonly CheckBox wideFix = Check("宽屏修正");
-        private readonly Label viewStatus = new Label { AutoSize = true, MaximumSize = new Size(300, 0), Anchor = AnchorStyles.Left };
+        private readonly Label viewStatus = new Label { AutoSize = true, MaximumSize = new Size(860, 0), Margin = new Padding(3, 8, 3, 3) };
         private int activeTicks; // 游戏连续处于前台的时间，单位为 timer 的间隔
-        private readonly NumericUpDown delay = new NumericUpDown { Minimum = 5, Maximum = 100, Dock = DockStyle.Fill };
+        private readonly NumericUpDown delay = new NumericUpDown { Minimum = 5, Maximum = 100, Width = 80 };
         private readonly Label status = new Label { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(8) };
         private readonly Button admin = MakeButton("以管理员身份重启");
         private readonly Button calibrate = MakeButton("校准格子位置"), save = MakeButton(SaveText);
@@ -90,6 +90,8 @@ namespace FarSeer
         private Color stateColor = Color.Gray;
         private Icon windowIcon;
         private readonly Timer savedTimer = new Timer { Interval = 2000 }; // 保存成功后按钮上的提示显示多久
+        private readonly TabControl tabs = new TabControl { Padding = new Point(14, 5) };
+        private bool sizing;
         private TableLayoutPanel root;
         private double firstX, firstY;
         private int calibrationStep; // 0 没在校准；1、2 是技能栏的左上、右下格；3、4 是包裹栏的
@@ -98,6 +100,9 @@ namespace FarSeer
 
         /// <summary>有未保存的修改时询问是否保存。测试时替换，以免弹窗。</summary>
         internal Func<DialogResult> AskSave;
+        /// <summary>询问方案名称：标题、原来的名称、是否让用户选择复制键位。取消时返回 null。测试时替换。</summary>
+        internal Func<string, string, bool, NameAnswer> AskName;
+        internal sealed class NameAnswer { public string Name; public bool CopyKeys; }
 
         public MainForm(Runtime runtime, GameView view, Config config, string configPath)
         {
@@ -113,6 +118,7 @@ namespace FarSeer
 
             if (string.IsNullOrEmpty(config.GamePath)) config.GamePath = Launcher.Detect();
             AskSave = () => MessageBox.Show(this, "有未保存的修改，要保存吗？", "FarSeer 先知", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            AskName = ShowNameDialog;
             BuildLayout();
             ShowGame();
             savedBars = ReadNativeBars();
@@ -120,7 +126,7 @@ namespace FarSeer
             RefreshIcon();
 
             runtime.Calibrated += (x, y) => Post(() => OnCalibrated(x, y));
-            runtime.ProfileRequested += () => Post(NextProfileFromGame);
+            runtime.ProfileRequested += name => Post(() => SwitchFromGame(name));
             runtime.HeightRequested += n => Post(() => OnWheel(n));
             wheelTimer.Tick += delegate { wheelTimer.Stop(); ApplyWheel(); };
             savedTimer.Tick += delegate { savedTimer.Stop(); save.Text = SaveText; };
@@ -138,118 +144,35 @@ namespace FarSeer
         }
 
         private static CheckBox Check(string text) { return new CheckBox { Text = text, AutoSize = true }; }
-        private static Button MakeButton(string text)
+        private static Button MakeButton(string text, Action click = null)
         {
-            return new Button { Text = text, AutoSize = true, Padding = new Padding(6, 2, 6, 2) };
+            var b = new Button { Text = text, AutoSize = true, Padding = new Padding(6, 2, 6, 2) };
+            if (click != null) b.Click += delegate { click(); };
+            return b;
         }
 
         private void BuildLayout()
         {
             var tip = new ToolTip();
-            root = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Padding = new Padding(10) };
-            root.Controls.Add(status, 0, 0);
-            root.SetColumnSpan(status, 2);
+            root = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Padding = new Padding(10) };
+            root.Controls.Add(status);
 
-            var game = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-            var launch = MakeButton("启动游戏");
-            launch.Click += delegate { LaunchGame(); };
-            game.Controls.Add(launch);
-            game.Controls.Add(gamePath);
-            AddButton(game, "选择游戏目录", () => ChooseGame());
-            game.Controls.Add(windowed);
-            windowed.Anchor = AnchorStyles.Left;
+            var launch = MakeButton("启动游戏", LaunchGame);
             windowed.Click += delegate { Config c = config.Clone(); c.GameWindowed = windowed.Checked; Apply(c); };
-            root.Controls.Add(game, 0, 1);
-            root.SetColumnSpan(game, 2);
+            root.Controls.Add(Row(launch, gamePath, MakeButton("选择游戏目录", () => ChooseGame()), windowed));
 
-            var bar = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-            bar.Controls.Add(new Label { Text = "方案（每张地图一套）", AutoSize = true, Anchor = AnchorStyles.Left });
-            bar.Controls.Add(profiles);
-            profiles.SelectionChangeCommitted += delegate { SwitchFromUi((string)profiles.SelectedItem); };
-            AddButton(bar, "新建", NewProfile);
-            AddButton(bar, "删除", DeleteProfile);
-            AddButton(bar, "导入", ImportProfile);
-            AddButton(bar, "导出", ExportProfile);
-            root.Controls.Add(bar, 0, 2);
-            root.SetColumnSpan(bar, 2);
-
-            for (int i = 0; i < 18; i++)
-            {
-                var c = Check("智能");
-                c.Margin = new Padding(0);
-                tip.SetToolTip(c, "智能施法：触发后自动在鼠标位置点左键。\n只给需要选目标的技能或物品开启；按住 Ctrl 再按可临时普通施法。");
-                if (i < 12) smartGrid[i] = c; else smartItems[i - 12] = c;
-            }
-
-            var g = Cells(4, 3, 152);
-            for (int i = 0; i < 12; i++) { grid[i] = new KeyBox(); g.Controls.Add(Cell(Config.GridNames[i], grid[i], smartGrid[i]), i % 4, i / 4); }
-            root.Controls.Add(Group("技能栏（点一格再按键，Backspace 清除）", g), 0, 3);
-
-            var it = Cells(2, 3, 152);
-            for (int i = 0; i < 6; i++) { items[i] = new KeyBox(); it.Controls.Add(Cell("第 " + (i + 1) + " 格", items[i], smartItems[i]), i % 2, i / 2); }
-            root.Controls.Add(Group("包裹栏", it), 1, 3);
-
-            var opt = new TableLayoutPanel { AutoSize = true, ColumnCount = 2 }; // 左列放文字长的
-            var options = new Control[] { nativeBars, holdAlly, learn, holdEnemy, startPaused, blockWin, sound, lockMouse };
-            for (int i = 0; i < options.Length; i++) opt.Controls.Add(options[i], i % 2, i / 2);
-            tip.SetToolTip(fixText, "文字看多了以后，会叠在一起或变成别的字，这是游戏自身的错误：字库缓存太小。\n必须用“启动游戏”进入才完整生效。\n会修改运行中的游戏内存，其中扩大字库的部分到退出游戏为止，不随本工具关闭还原。");
-            tip.SetToolTip(revealMap, "勾选并保存后，用“启动游戏”进入，每张新地图开局就是全图，不用输入秘籍。\n正在玩的这一局不会变，可以按全图秘籍热键；读取旧存档时以存档为准。\n只用于单人：联机时会和其他玩家不同步而掉线。");
-            root.Controls.Add(Group("功能", opt), 0, 4);
-
-            var keys = Cells(2, 3, 152);
-            keys.Controls.Add(Cell("总开关", toggle), 0, 0);
-            keys.Controls.Add(Cell("延迟(ms)", delay), 1, 0);
-            keys.Controls.Add(Cell("友军血条", ally), 0, 1);
-            keys.Controls.Add(Cell("敌军血条", enemy), 1, 1);
-            keys.Controls.Add(Cell("切换方案", nextProfile), 0, 2);
-            keys.Controls.Add(Cell("全图秘籍(单人)", cheat), 1, 2);
-            root.Controls.Add(Group("热键", keys), 1, 4);
-
-            var vp = new TableLayoutPanel { AutoSize = true, ColumnCount = 2 };
-            vp.Controls.Add(Row(viewOn, viewHeight, viewWheel, wideFix), 0, 0);
-            vp.Controls.Add(Row(revealMap, fixText), 0, 1);
-            vp.Controls.Add(viewStatus, 1, 0);
-            vp.SetRowSpan(viewStatus, 2);
-            tip.SetToolTip(viewOn, "用“启动游戏”进入后自动生效，不受右边的滚轮开关影响。\n在这里改数字并保存后，回到游戏一两秒镜头会自动移过去。\n地图自己设定镜头时以地图为准。");
-            tip.SetToolTip(viewWheel, "勾选后，在游戏里按住 Ctrl 滚动滚轮可直接调节：向前拉近，向后拉远，每格 100。\n不勾选时，按住 Ctrl 滚动滚轮不起作用，防止误触。");
-            viewOn.CheckedChanged += delegate { viewWheel.Enabled = viewOn.Checked; };
-            viewWheel.Enabled = false;
-            tip.SetToolTip(wideFix, "人物不再被横向拉宽。\n只修正战场和模型；底部操作面板仍按原样拉伸。");
-            Control viewGroup = Group("画面（会修改运行中的游戏内存；关闭本工具时还原）", vp);
-            root.Controls.Add(viewGroup, 0, 5);
-            root.SetColumnSpan(viewGroup, 2);
+            AddPage("键位", ProfileBar(tip), KeyGroups(tip), HotkeyGroup(tip));
+            AddPage("画面", MemoryGroup(tip), NextLaunchGroup());
+            AddPage("功能", OptionGroups());
+            AddPage("工具", ToolGroup());
+            root.Controls.Add(tabs);
 
             var buttons = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Right };
             save.Click += delegate { SaveFromUi(); };
-            var defaults = MakeButton("恢复默认键位");
-            defaults.Click += delegate
-            {
-                var d = new Config(); // 只取键位，其他设置保持界面上现在的样子
-                for (int i = 0; i < 12; i++) grid[i].Text = d.Grid[i];
-                for (int i = 0; i < 6; i++) items[i].Text = d.Items[i];
-                toggle.Text = d.ToggleKey; ally.Text = d.AllyBarKey; enemy.Text = d.EnemyBarKey;
-                nextProfile.Text = d.NextProfileKey; cheat.Text = d.CheatKey;
-            };
-            tip.SetToolTip(defaults, "只恢复技能栏、包裹栏和热键的按键，其他设置不变。\n点“保存并应用”后才生效。");
-            var copy = MakeButton("复制诊断信息");
-            copy.Click += delegate
-            {
-                try { Clipboard.SetText(Report.Build(config, view.Status, runtime.NeedsAdmin, runtime.Diagnostics())); }
-                catch (ExternalException ex) { MessageBox.Show(this, "复制失败，请再试一次：" + ex.Message, "FarSeer 先知"); return; }
-                MessageBox.Show(this, "已复制，可以直接粘贴。\n内容是工具、系统和游戏的版本，功能开关，以及最近改键动作的执行结果。\n不包含聊天、其他按键和文件路径。", "FarSeer 先知");
-            };
-            var resolution = MakeButton("分辨率");
-            resolution.Click += delegate { EditResolution(); };
-            var gameFont = MakeButton("更换字体");
-            gameFont.Click += delegate { EditFont(); };
-            var change = MakeButton("更换图标");
-            change.Click += delegate { using (var f = new IconForm(config.Icon, ChangeIcon)) f.ShowDialog(this); };
-            calibrate.Click += delegate { ToggleCalibration(); if (calibrationStep == 1) ShowCalibrationHelp(); };
             admin.Click += delegate { RestartAsAdmin(); };
             admin.Visible = false;
-            buttons.Controls.AddRange(new Control[] { admin, change, copy, gameFont, resolution, calibrate, defaults, save });
-            root.Controls.Add(buttons, 0, 6);
-            root.SetColumnSpan(buttons, 2);
+            buttons.Controls.AddRange(new Control[] { admin, save });
+            root.Controls.Add(buttons);
             Controls.Add(root);
 
             tray.ContextMenuStrip = TrayMenu();
@@ -257,6 +180,152 @@ namespace FarSeer
             tray.Visible = true;
         }
 
+        // ---------- 各页内容 ----------
+
+        private void AddPage(string title, params Control[] groups)
+        {
+            var content = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Location = new Point(6, 6), Margin = new Padding(0) };
+            foreach (Control g in groups) content.Controls.Add(g);
+            content.SizeChanged += delegate { SizeTabs(); };
+            var page = new TabPage(title) { UseVisualStyleBackColor = true };
+            page.Controls.Add(content);
+            tabs.TabPages.Add(page);
+        }
+
+        /// <summary>页签控件不会自己适应内容：取各页里最大的一页，换页时窗口大小不变。</summary>
+        private void SizeTabs()
+        {
+            if (!tabs.IsHandleCreated || sizing) return;
+            sizing = true;
+            try
+            {
+                Size need = Size.Empty;
+                foreach (TabPage page in tabs.TabPages)
+                {
+                    Size s = page.Controls[0].GetPreferredSize(Size.Empty);
+                    need = new Size(Math.Max(need.Width, s.Width), Math.Max(need.Height, s.Height));
+                }
+                int edge = 2 * tabs.TabPages[0].Controls[0].Left;
+                tabs.Size = new Size(need.Width + edge, need.Height + edge) + (tabs.Size - tabs.DisplayRectangle.Size);
+                foreach (TabPage page in tabs.TabPages) page.Controls[0].MinimumSize = new Size(need.Width, 0); // 各页的分组一样宽
+            }
+            finally { sizing = false; }
+        }
+
+        private Control ProfileBar(ToolTip tip)
+        {
+            profiles.SelectionChangeCommitted += delegate { SwitchFromUi((string)profiles.SelectedItem); };
+            Button defaults = MakeButton("恢复默认键位", RestoreDefaultKeys);
+            tip.SetToolTip(defaults, "只恢复技能栏、包裹栏和热键的按键，其他设置不变。\n点“保存并应用”后才生效。");
+            return Row(new Label { Text = "方案（每张地图一套）", AutoSize = true }, profiles, MakeButton("新建", NewProfile), MakeButton("改名", RenameProfile),
+                MakeButton("删除", DeleteProfile), MakeButton("导入", ImportProfile), MakeButton("导出", ExportProfile), defaults);
+        }
+
+        private void RestoreDefaultKeys()
+        {
+            var d = new Config(); // 只取键位，其他设置保持界面上现在的样子
+            for (int i = 0; i < 12; i++) grid[i].Text = d.Grid[i];
+            for (int i = 0; i < 6; i++) items[i].Text = d.Items[i];
+            toggle.Text = d.ToggleKey; ally.Text = d.AllyBarKey; enemy.Text = d.EnemyBarKey;
+            nextProfile.Text = d.NextProfileKey; cheat.Text = d.CheatKey;
+        }
+
+        private Control KeyGroups(ToolTip tip)
+        {
+            for (int i = 0; i < 18; i++)
+            {
+                var c = Check("智能");
+                c.Margin = new Padding(0);
+                tip.SetToolTip(c, "智能施法：触发后自动在鼠标位置点左键。\n只给需要选目标的技能或物品开启；按住 Ctrl 再按可临时普通施法。");
+                if (i < 12) smartGrid[i] = c; else smartItems[i - 12] = c;
+            }
+            var g = Cells(4, 3, 160); // “学习技能”后面还要放下“智能”
+            for (int i = 0; i < 12; i++) { grid[i] = new KeyBox(); g.Controls.Add(Cell(Config.GridNames[i], grid[i], smartGrid[i]), i % 4, i / 4); }
+            var it = Cells(2, 3, 152);
+            for (int i = 0; i < 6; i++) { items[i] = new KeyBox(); it.Controls.Add(Cell("第 " + (i + 1) + " 格", items[i], smartItems[i]), i % 2, i / 2); }
+
+            var both = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Dock = DockStyle.Fill, Margin = new Padding(0) };
+            both.Controls.Add(Group("技能栏（点一格再按键，Backspace 清除）", g), 0, 0);
+            both.Controls.Add(Group("包裹栏", it), 1, 0);
+            return both;
+        }
+
+        private Control HotkeyGroup(ToolTip tip)
+        {
+            var keys = Cells(6, 1, 152);
+            keys.Controls.Add(Cell("总开关", toggle));
+            keys.Controls.Add(Cell("友军血条", ally));
+            keys.Controls.Add(Cell("敌军血条", enemy));
+            keys.Controls.Add(Cell("全图秘籍(单人)", cheat));
+            keys.Controls.Add(Cell("下一个方案", nextProfile));
+            keys.Controls.Add(Cell("直达本方案", direct));
+            tip.SetToolTip(direct, "在游戏里按这个键，直接切到现在选中的这个方案。\n每个方案各设一个；留空表示不用。");
+            return Group("热键", keys);
+        }
+
+        private Control MemoryGroup(ToolTip tip)
+        {
+            tip.SetToolTip(fixText, "文字看多了以后，会叠在一起或变成别的字，这是游戏自身的错误：字库缓存太小。\n必须用“启动游戏”进入才完整生效。\n会修改运行中的游戏内存，其中扩大字库的部分到退出游戏为止，不随本工具关闭还原。");
+            tip.SetToolTip(revealMap, "勾选并保存后，用“启动游戏”进入，每张新地图开局就是全图，不用输入秘籍。\n正在玩的这一局不会变，可以按全图秘籍热键；读取旧存档时以存档为准。\n只用于单人：联机时会和其他玩家不同步而掉线。");
+            tip.SetToolTip(viewOn, "用“启动游戏”进入后自动生效，不受右边的滚轮开关影响。\n在这里改数字并保存后，回到游戏一两秒镜头会自动移过去。\n地图自己设定镜头时以地图为准。");
+            tip.SetToolTip(viewWheel, "勾选后，在游戏里按住 Ctrl 滚动滚轮可直接调节：向前拉近，向后拉远，每格 100。\n不勾选时，按住 Ctrl 滚动滚轮不起作用，防止误触。");
+            tip.SetToolTip(wideFix, "人物不再被横向拉宽。\n只修正战场和模型；底部操作面板仍按原样拉伸。");
+            viewOn.CheckedChanged += delegate { viewWheel.Enabled = viewOn.Checked; };
+            viewWheel.Enabled = false;
+            return Group("游戏内生效（会修改运行中的游戏内存；关闭本工具时还原）", Column(Row(viewOn, viewHeight, viewWheel), wideFix, revealMap, fixText, viewStatus));
+        }
+
+        private Control NextLaunchGroup()
+        {
+            return Group("下次启动游戏生效（需要先退出游戏）", Tools(
+                MakeButton("分辨率", EditResolution), "选择游戏的分辨率，可以还原成修改前的值。",
+                MakeButton("更换字体", EditFont), "把游戏里的中文换成电脑上已安装的字体，可以一键恢复。"));
+        }
+
+        private Control[] OptionGroups()
+        {
+            return new[]
+            {
+                Group("改键", Column(startPaused, learn, sound, Row(new Label { Text = "点击延迟（毫秒）：点不准或智能施法没反应时调大", AutoSize = true }, delay))),
+                Group("血条", Column(nativeBars, holdAlly, holdEnemy)),
+                Group("键盘和鼠标", Column(blockWin, lockMouse))
+            };
+        }
+
+        private Control ToolGroup()
+        {
+            calibrate.Click += delegate { ToggleCalibration(); if (calibrationStep == 1) ShowCalibrationHelp(); };
+            return Group("工具", Tools(
+                MakeButton("一键自检", ShowSelfCheck), "功能没生效时先点这里：逐项检查，并说明该怎么办。",
+                calibrate, "按键点错格子时，在游戏里重新记录技能栏和包裹栏的位置。",
+                MakeButton("复制诊断信息", () => CopyReport("")), "反馈问题时附上。不含聊天、其他按键和文件路径。",
+                MakeButton("更换图标", () => { using (var f = new IconForm(config.Icon, ChangeIcon)) f.ShowDialog(this); }), "窗口、任务栏和托盘的图标，共 5 款。",
+                MakeButton("关于", ShowAbout), "版本号、使用说明和反馈地址。"));
+        }
+
+        private void ShowAbout() { using (var f = new AboutForm(config.Icon)) f.ShowDialog(this); }
+
+        private void ShowSelfCheck() { using (var f = new CheckForm(Examine, CopyReport)) f.ShowDialog(this); }
+
+        internal List<CheckItem> Examine()
+        {
+            return SelfCheck.Run(config, configPath, new Situation
+            {
+                GameRunning = GameRunning(), InputBlocked = runtime.NeedsAdmin, ViewNeedsAdmin = view.NeedsAdmin, HooksReady = runtime.HooksReady,
+                RemapOn = runtime.Engine.On, Chat = runtime.Engine.Chat, Unsaved = Dirty, View = view.Health, ViewStatus = view.Status,
+                Resolution = GameSettings.ReadResolution(GameSettings.VideoKey)
+            });
+        }
+
+        /// <summary>复制诊断信息；first 放在最前面。</summary>
+        private void CopyReport(string first)
+        {
+            string text = (first.Length > 0 ? first + "\r\n" : "") + Report.Build(config, view.Status, runtime.NeedsAdmin, runtime.Diagnostics());
+            Form owner = ActiveForm ?? this; // 可能是从自检窗口点的
+            try { Clipboard.SetText(text); }
+            catch (ExternalException ex) { MessageBox.Show(owner, "复制失败，请再试一次：" + ex.Message, "FarSeer 先知"); return; }
+            MessageBox.Show(owner, "已复制，可以直接粘贴。\n内容是工具、系统和游戏的版本，功能开关，以及最近改键动作的执行结果。\n不包含聊天、其他按键和文件路径。", "FarSeer 先知");
+        }
         /// <summary>托盘右键菜单。每次打开前按当前状态更新。</summary>
         internal ContextMenuStrip TrayMenu()
         {
@@ -270,7 +339,7 @@ namespace FarSeer
             menu.Items.Add(pause);
             menu.Items.Add(profile);
             menu.Items.Add(new ToolStripSeparator());
-            var about = menu.Items.Add("关于 FarSeer 先知", null, delegate { using (var f = new AboutForm(config.Icon)) f.ShowDialog(this); });
+            var about = menu.Items.Add("关于 FarSeer 先知", null, delegate { ShowAbout(); });
             menu.Items.Add("退出", null, delegate { Close(); });
 
             menu.Opening += delegate
@@ -286,7 +355,7 @@ namespace FarSeer
                 foreach (Profile p in config.Profiles)
                 {
                     string name = p.Name;
-                    profile.DropDownItems.Add(new ToolStripMenuItem(name.Replace("&", "&&"), null, delegate { SwitchFromUi(name); }) { Checked = name == config.ActiveProfile });
+                    profile.DropDownItems.Add(new ToolStripMenuItem(name.Replace("&", "&&"), null, delegate { SwitchFromUi(name); }) { Checked = name == config.ActiveProfile, ShortcutKeyDisplayString = name == config.ActiveProfile ? config.DirectKey : p.DirectKey });
                 }
             };
             return menu;
@@ -306,11 +375,25 @@ namespace FarSeer
             return t;
         }
 
-        private static void AddButton(Control parent, string text, Action click)
+        private static Control Column(params Control[] controls)
         {
-            var b = MakeButton(text);
-            b.Click += delegate { click(); };
-            parent.Controls.Add(b);
+            var column = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+            column.Controls.AddRange(controls);
+            return column;
+        }
+
+        /// <summary>每行一个按钮和一句说明，依次传入。</summary>
+        private static Control Tools(params object[] buttonsAndHints)
+        {
+            var t = new TableLayoutPanel { AutoSize = true, ColumnCount = 2 };
+            for (int i = 0; i < buttonsAndHints.Length; i += 2)
+            {
+                var b = (Button)buttonsAndHints[i];
+                b.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+                t.Controls.Add(b, 0, i / 2);
+                t.Controls.Add(new Label { Text = (string)buttonsAndHints[i + 1], AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = SystemColors.GrayText, Margin = new Padding(8, 0, 3, 0) }, 1, i / 2);
+            }
+            return t;
         }
 
         private static Control Cell(string label, Control input, CheckBox smart = null)
@@ -339,9 +422,8 @@ namespace FarSeer
             for (int i = 0; i < 12; i++) { grid[i].Text = c.Grid[i]; smartGrid[i].Checked = c.SmartGrid[i]; }
             for (int i = 0; i < 6; i++) { items[i].Text = c.Items[i]; smartItems[i].Checked = c.SmartItems[i]; }
             nextProfile.Text = c.NextProfileKey; cheat.Text = c.CheatKey;
-            profiles.Items.Clear();
-            foreach (Profile p in config.Profiles) profiles.Items.Add(p.Name);
-            profiles.SelectedItem = config.ActiveProfile;
+            direct.Text = c.DirectKey;
+            ListProfiles();
             toggle.Text = c.ToggleKey; ally.Text = c.AllyBarKey; enemy.Text = c.EnemyBarKey;
             holdAlly.Checked = c.HoldAllyBar; holdEnemy.Checked = c.HoldEnemyBar;
             blockWin.Checked = c.BlockWin; lockMouse.Checked = c.LockMouse;
@@ -350,12 +432,19 @@ namespace FarSeer
             viewOn.Checked = c.ViewHeightOn; viewHeight.Value = c.ViewHeight; viewWheel.Checked = c.ViewWheel; wideFix.Checked = c.WideFix; revealMap.Checked = c.RevealMap; fixText.Checked = c.FixText;
         }
 
-        private Config FromUi()
+        private void ListProfiles()
+        {
+            profiles.Items.Clear();
+            foreach (Profile p in config.Profiles) profiles.Items.Add(p.Name);
+            profiles.SelectedItem = config.ActiveProfile;
+        }
+
+        internal Config FromUi()
         {
             Config c = config.Clone();
             for (int i = 0; i < 12; i++) { c.Grid[i] = grid[i].Text; c.SmartGrid[i] = smartGrid[i].Checked; }
             for (int i = 0; i < 6; i++) { c.Items[i] = items[i].Text; c.SmartItems[i] = smartItems[i].Checked; }
-            c.NextProfileKey = nextProfile.Text; c.CheatKey = cheat.Text;
+            c.DirectKey = direct.Text; c.NextProfileKey = nextProfile.Text; c.CheatKey = cheat.Text;
             c.ToggleKey = toggle.Text; c.AllyBarKey = ally.Text; c.EnemyBarKey = enemy.Text;
             c.HoldAllyBar = holdAlly.Checked; c.HoldEnemyBar = holdEnemy.Checked;
             c.BlockWin = blockWin.Checked; c.LockMouse = lockMouse.Checked;
@@ -375,6 +464,7 @@ namespace FarSeer
             var errors = c.Validate(warnings);
             if (errors.Count > 0)
             {
+                tabs.SelectedIndex = 0; // 出错的都是键位，翻到那一页
                 MessageBox.Show(this, string.Join("\n", errors), "无法保存", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
@@ -490,11 +580,12 @@ namespace FarSeer
             return null;
         }
 
-        /// <summary>游戏里按热键切到下一个方案：第几个方案就响几声。不弹窗，以免打断游戏。</summary>
-        private void NextProfileFromGame()
+        /// <summary>游戏里按热键切换方案，name 为 null 表示下一个：第几个方案就响几声。不弹窗，以免打断游戏。</summary>
+        internal void SwitchFromGame(string name)
         {
             int i = config.Profiles.FindIndex(p => p.Name == config.ActiveProfile);
-            int next = (i + 1) % config.Profiles.Count;
+            int next = name == null ? (i + 1) % config.Profiles.Count : config.Profiles.FindIndex(p => p.Name == name);
+            if (next < 0) return; // 按键之后刚好被删掉或改名
             bool ok = !Dirty && (next == i || UseProfile(config.Profiles[next].Name) == null);
             if (!config.Sound) return;
             Safety.Background(delegate
@@ -518,28 +609,44 @@ namespace FarSeer
             if (Apply(c)) LoadToUi(c);
         }
 
-        private void NewProfile()
+        internal void NewProfile()
         {
             if (!ResolveUnsaved()) return;
-            string name = AskName();
-            if (name != null) AddProfile(config.Capture(name));
+            NameAnswer answer = AskName("新建方案", "", true);
+            if (answer == null) return;
+            Profile p = (answer.CopyKeys ? config : new Config()).Capture(answer.Name);
+            p.DirectKey = ""; // 直达键不能两个方案共用
+            AddProfile(p);
         }
 
-        private string AskName()
+        /// <summary>改名立即保存，不影响窗口里其他未保存的修改。</summary>
+        internal void RenameProfile()
         {
-            using (var f = new Form { Text = "新建方案", Font = Font, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
-                MaximizeBox = false, MinimizeBox = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink })
+            string old = config.ActiveProfile;
+            NameAnswer answer = AskName("方案改名", old, false);
+            if (answer == null || answer.Name == old) return;
+            Config c = config.Clone();
+            if (!c.Rename(old, answer.Name)) { MessageBox.Show(this, "已经有名为“" + answer.Name + "”的方案，请换一个名称。", "方案改名", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (Apply(c)) ListProfiles();
+        }
+
+        private NameAnswer ShowNameDialog(string title, string name, bool offerCopy)
+        {
+            using (var f = new Form { Text = title, Font = Font, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+                MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink })
             {
-                var box = new TextBox { Width = 260, MaxLength = 40 };
+                var box = new TextBox { Width = 260, MaxLength = 40, Text = name };
+                var copy = new CheckBox { Text = "复制“" + config.ActiveProfile + "”的键位（不勾选则用默认键位）", AutoSize = true, Checked = true, Visible = offerCopy };
                 var ok = new Button { Text = "确定", DialogResult = DialogResult.OK, AutoSize = true };
+                var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, AutoSize = true };
                 var p = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(12) };
-                p.Controls.Add(new Label { Text = "方案名称（例如：五虎将后传）。会复制当前键位。", AutoSize = true });
-                p.Controls.Add(box); p.Controls.Add(ok);
-                f.Controls.Add(p); f.AcceptButton = ok;
-                return f.ShowDialog(this) == DialogResult.OK && box.Text.Trim().Length > 0 ? box.Text.Trim() : null;
+                p.Controls.AddRange(new Control[] { new Label { Text = "方案名称（例如：五虎将后传）", AutoSize = true }, box, copy, Row(ok, cancel) });
+                f.Controls.Add(p); f.AcceptButton = ok; f.CancelButton = cancel;
+                box.TextChanged += delegate { ok.Enabled = box.Text.Trim().Length > 0; };
+                ok.Enabled = name.Length > 0;
+                return f.ShowDialog(this) == DialogResult.OK ? new NameAnswer { Name = box.Text.Trim(), CopyKeys = copy.Checked } : null;
             }
         }
-
         private void DeleteProfile()
         {
             if (config.Profiles.Count == 1) { MessageBox.Show(this, "至少要保留一个方案。", "删除方案"); return; }
@@ -785,6 +892,7 @@ namespace FarSeer
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
+            SizeTabs();
             FitTo(Screen.FromControl(this).WorkingArea);
             root.SizeChanged += delegate { FitTo(Screen.FromControl(this).WorkingArea); };
         }

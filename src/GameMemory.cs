@@ -48,7 +48,7 @@ namespace FarSeer
 
         private sealed class Version
         {
-            public string Name;
+            public string Name, File;     // File 是 Game.dll 的文件版本
             public uint Stamp, Size;      // Game.dll 文件头里的编译时间和映像大小
             public uint[] Heights;        // 默认镜头距离 1650.0 所在位置
             public uint Code, Constant;   // 投影矩阵函数里的一段；函数后面未使用的对齐空位
@@ -161,7 +161,7 @@ namespace FarSeer
         {
             new Version
             {
-                Name = "1.27a", Stamp = 0x56BD0E1C, Size = 0xCD8000,
+                Name = "1.27a", File = "1.27.0.52240", Stamp = 0x56BD0E1C, Size = 0xCD8000,
                 // 滚轮缩放表第 0 级；镜头重置；镜头创建
                 Heights = new uint[] { 0x9714D0, 0x3434D5, 0x344BD9 },
                 Code = 0xD3267, Constant = 0xD32D4,
@@ -175,7 +175,7 @@ namespace FarSeer
             },
             new Version
             {
-                Name = "1.24e", Stamp = 0x4B88323B, Size = 0xBD4000,
+                Name = "1.24e", File = "1.24.4.6387", Stamp = 0x4B88323B, Size = 0xBD4000,
                 Heights = new uint[] { 0x9485BC },
                 Code = 0x7B6EFE, Constant = 0x7B6F68,
                 Reveal = new[] { new Swap(0x3B1552, AskVisibility, AlwaysVisible), new Swap(0x3BBD20, Ask124, Zero124), new Swap(0x3BBD50, Ask124, Zero124) },
@@ -197,6 +197,12 @@ namespace FarSeer
         private readonly Swap[] large;
 
         public string VersionName { get { return version.Name; } }
+        /// <summary>按 Game.dll 的文件版本查支持的游戏版本；不支持返回 null。只用于提示，写入前另有核对。</summary>
+        public static string NameOf(string fileVersion)
+        {
+            Version v = Array.Find(Versions, x => x.File == fileVersion);
+            return v == null ? null : v.Name;
+        }
         /// <summary>address 是否在会被替换的指令范围内；写入时不能有线程正执行到这里。</summary>
         public bool InCode(uint address)
         {
@@ -494,6 +500,9 @@ namespace FarSeer
         }
     }
 
+    /// <summary>画面功能的情况：还没到写入的时候；全部生效；有的没生效。</summary>
+    public enum Health { Waiting, Good, Bad }
+
     /// <summary>
     /// 按设置把视野高度、宽屏修正、开全图和文字修复写进正在运行的游戏。
     /// 都关闭且没改过时，不会打开游戏进程。关闭工具时还原（扩大的字库缓存除外，见 Enlarged）。
@@ -519,6 +528,7 @@ namespace FarSeer
 
         private volatile string status = "";
         private volatile bool needsAdmin, heightReady;
+        private volatile Health health;
 
         private enum Outcome { Done, Wait, Failed } // 做完了（或再试也没用）；时机没到；读写失败
 
@@ -526,6 +536,7 @@ namespace FarSeer
 
         public string Status { get { return status; } }
         public bool NeedsAdmin { get { return needsAdmin; } }
+        public Health Health { get { return health; } }
         /// <summary>这一局游戏里能调节视野高度。不能时，Ctrl+滚轮应当原样交给游戏。</summary>
         public bool HeightReady { get { return heightReady; } }
 
@@ -549,14 +560,12 @@ namespace FarSeer
         /// <summary>高度刚写入、需要让镜头移过去时返回 true，只返回一次。</summary>
         public bool TakeHeightChanged() { return Interlocked.Exchange(ref heightChanged, 0) == 1; }
 
-        /// <summary>立即写入当前设置。返回 true 表示游戏里已经是这个设置。</summary>
-        public bool ApplyNow()
+        /// <summary>立即写入当前设置。</summary>
+        public void ApplyNow()
         {
             lock (gate)
             {
-                if (disposed) return false;
-                Update();
-                return done != null && written;
+                if (!disposed) Update();
             }
         }
 
@@ -569,7 +578,7 @@ namespace FarSeer
             IntPtr window = gameWindow();
             int now = 0;
             if (window != IntPtr.Zero) Native.GetWindowThreadProcessId(window, out now);
-            if (now != pid) { pid = now; touched = false; applied = ViewPatch.DefaultHeight; heightChanged = 0; done = null; failures = 0; needsAdmin = heightReady = false; }
+            if (now != pid) { pid = now; touched = false; applied = ViewPatch.DefaultHeight; heightChanged = 0; done = null; failures = 0; needsAdmin = heightReady = false; health = Health.Waiting; }
             if (pid == 0) { status = "已记住设置，点上方“启动游戏”进入后自动生效"; return; }
 
             Native.RECT r;
@@ -580,7 +589,9 @@ namespace FarSeer
             string job = height + "/" + wide + "/" + reveal + "/" + text;
             if (job == done) return;
             if (job != failedJob) failures = 0;
-            switch (Write(height, wide, reveal, text))
+            Outcome outcome = Write(height, wide, reveal, text);
+            health = outcome == Outcome.Wait ? Health.Waiting : written ? Health.Good : Health.Bad;
+            switch (outcome)
             {
                 case Outcome.Done: done = job; failures = 0; break;
                 case Outcome.Failed:
@@ -655,7 +666,7 @@ namespace FarSeer
                     touched |= changing;
                     PatchResult r = patch.Apply(height, wide, reveal, text);
                     if (r.Errors.Count == 0) touched = changing; // 有没还原成功的，就仍算改过
-                    written = r.Errors.Count == 0 && r.Problems.Count == 0;
+                    written = r.Errors.Count == 0 && r.Problems.Count == 0 && !(text && patch.CanEnlarge && !patch.Enlarged);
                     heightReady = r.Height;
                     if (r.Height && height != applied) { applied = height; heightChanged = 1; }
                     status = Describe(patch, r, changing, height, wide, reveal, text);

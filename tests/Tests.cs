@@ -15,6 +15,7 @@ namespace FarSeer
         public void ClickCell(int c, bool s, bool smart) { Log.Add("cell" + c + (smart ? "*" : "")); }
         public void UseItem(int i, bool s, bool smart) { Log.Add("item" + i + (smart ? "*" : "")); }
         public void NextProfile() { Log.Add("profile"); }
+        public void UseProfile(string n) { Log.Add("use " + n); }
         public void TypeCheat() { Log.Add("cheat"); }
         public int Ignored;
         public void IgnoredWhilePaused() { Ignored++; }
@@ -41,9 +42,13 @@ namespace FarSeer
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
             if (args.Length == 2 && args[0] == "--crash") { StabilityTests.Crash(args[1]); return 0; } // 由 StabilityTests 启动
-            Keys_(); Grid(); Items(); ChatAndToggle(); Learn(); Misc(); Smart(); Profiles(); Resolution(); ConfigFile(); View(); Launch(); Icons(); FontTests.Run(Eq); ClickTests.Run(Eq);
+            // 默认全部运行；--part logic|click|window 只运行一组。click 对时间敏感，不要和别的同时运行。
+            int at = Array.IndexOf(args, "--part"); string part = at >= 0 && at + 1 < args.Length ? args[at + 1] : "";
+            if (part == "" || part == "logic") { Keys_(); Grid(); Items(); ChatAndToggle(); Learn(); Misc(); Smart(); Profiles(); Resolution(); ConfigFile(); View(); Launch(); Icons(); FontTests.Run(Eq); }
+            if (part == "" || part == "click") ClickTests.Run(Eq);
             if (args.Contains("--e2e")) E2E.Run(Eq);
-            FormTests.Run(Eq); StabilityTests.Run(Eq); TrayTests.Run(Eq); // 会打开菜单，放在最后，以免影响上面测试窗口的焦点
+            if (part == "" || part == "window") { FormTests.Run(Eq); StabilityTests.Run(Eq); TrayTests.Run(Eq); } // 会打开菜单，放在最后，以免影响上面测试窗口的焦点
+            if (passed + failed == 0) { Console.WriteLine("没有这一组测试：" + part); return 1; }
             Console.WriteLine("passed " + passed + ", failed " + failed);
             return failed == 0 ? 0 : 1;
         }
@@ -194,11 +199,28 @@ namespace FarSeer
                 c.Profiles.Add(new Profile { Name = "坏" }); threw = false; try { c.Use("坏"); } catch (InvalidDataException) { threw = true; } Eq(true, threw, "incomplete profile rejected");
             }
             finally { Directory.Delete(dir, true); }
+
+            // 改名和直达键
+            var d = new Config { Version = 3 }; d.Normalize();
+            d.Profiles.Add(new Config { DirectKey = "F2" }.Capture("B")); d.DirectKey = "F1"; d.StoreActive();
+            Eq("False,False,False,True", d.Rename("默认", "B") + "," + d.Rename("默认", " ") + "," + d.Rename("没有", "C") + "," + d.Rename("默认", "A"), "rename refuses duplicate, blank and unknown");
+            Eq("A,A,B", d.ActiveProfile + "," + string.Join(",", d.Profiles.Select(q => q.Name)), "renamed, still active");
+            Eq("", string.Join("；", d.Validate(null)), "different direct keys allowed");
+            d.Use("B"); Eq("F2", d.DirectKey, "direct key follows profile"); d.Use("A"); Eq("F1", d.DirectKey, "direct key back");
+            d.DirectKey = "F2"; Eq(1, d.Validate(null).Count, "two profiles cannot share a direct key");
+            d.DirectKey = "Q"; Eq(1, d.Validate(null).Count, "direct key cannot be a cell of its own profile");
+            d.DirectKey = "F1"; d.Find("B").Items[2] = "F1"; Eq(1, d.Validate(null).Count, "direct key cannot be a cell of another profile"); d.Find("B").Items[2] = "";
+            d.DirectKey = "Home"; Eq(1, d.Validate(null).Count, "direct key cannot be the toggle"); d.DirectKey = "F1"; d.StoreActive();
+
+            var act = new FakeActions(); d.StartPaused = false; var en = new Engine(d, act); en.Activated(new int[0], true);
+            Eq(true, Tap(en, 0x71) && Tap(en, 0x70), "direct keys swallowed"); Eq("use B,use A", act.Take(), "direct keys switch");
+            Tap(en, Enter); Eq(false, Tap(en, 0x71), "direct key passes in chat"); Tap(en, Enter);
+            Tap(en, Home); act.Take(); Eq(false, Tap(en, 0x71), "direct key passes while paused"); Eq("", act.Take(), "no switch while paused");
         }
 
         private static void Resolution()
         {
-            const string key = @"Software\FarSeer.Test"; // 测试专用，不碰游戏设置
+            string key = @"Software\FarSeer.Test." + Guid.NewGuid().ToString("N"); // 测试专用，不碰游戏设置；同时运行几份也不冲突
             try
             {
                 Eq(Size.Empty, GameSettings.ReadResolution(key), "no setting");
@@ -493,6 +515,13 @@ namespace FarSeer
             t.SetApartmentState(ApartmentState.STA); t.IsBackground = true; t.Start();
             shown.WaitOne(); Thread.Sleep(300);
             Native.POINT start; Native.GetCursorPos(out start);
+            for (int i = 0; i < 10 && Native.GetForegroundWindow() != hwnd; i++)
+            {   // 系统只允许刚产生过输入的程序切换前台，所以先发一个没有作用的键（0xE8）
+                var k = new Native.INPUT { type = 1 }; k.u.ki.wVk = 0xE8; var up = k; up.u.ki.dwFlags = 2;
+                Native.SendInput(2, new[] { k, up }, Marshal.SizeOf(typeof(Native.INPUT)));
+                Native.SetForegroundWindow(hwnd);
+                Thread.Sleep(100);
+            }
             if (Native.GetForegroundWindow() != hwnd)
             {   // 后台启动的窗口拿不到焦点时，点一下自己；只点确实露在最上层的位置
                 var spots = new List<Point>();
@@ -512,7 +541,8 @@ namespace FarSeer
             }
             if (Native.GetForegroundWindow() != hwnd)
             {
-                eq("focused", "not focused", "e2e 测试窗口拿不到焦点，未执行");
+                IntPtr front = Native.GetForegroundWindow(); int owner; Native.GetWindowThreadProcessId(front, out owner);
+                eq("focused", "not focused", "e2e 测试窗口拿不到焦点，未执行。当前前台：" + Native.ProcessName(owner) + " [" + ClassOf(front) + "]。请退出游戏后再试");
                 game.Invoke((Action)game.Close);
                 return;
             }
