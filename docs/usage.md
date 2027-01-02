@@ -230,7 +230,8 @@
 | `src/Input/GameClick.cs` | 点击技能格，画面里的指针不跳动 |
 | `src/Game/GameMemory.cs` | 视野高度、宽屏修正、开全图、修复文字重叠，唯一读写游戏内存的地方 |
 | `src/Game/Launcher.cs` | 查找并启动游戏 |
-| `src/Game/GameSettings.cs` | 游戏分辨率 |
+| `src/Game/GameSettings.cs` | 读写游戏分辨率 |
+| `src/UI/ResolutionForm.cs` | 修改分辨率的窗口 |
 | `src/Core/Config.cs`、`src/Core/KeyCombo.cs` | 配置和按键解析 |
 | `src/UI/MainForm.cs`、`src/Program.cs` | 主窗口、托盘菜单和程序入口 |
 | `src/UI/Controls/Theme.cs` | 界面的颜色、字号、间距和尺寸，只在这里定义 |
@@ -245,9 +246,11 @@
 | `src/UI/FontForm.cs` | 更换字体的窗口 |
 | `src/UI/LookPage.cs` | “外观”页和左下角的小窗口卡片 |
 | `src/UI/AppIcon.cs` | 内置图标 |
-| `src/UI/About.cs` | 版本号和“关于”窗口 |
+| `src/Platform/AppInfo.cs` | 版本号和项目地址 |
+| `src/UI/AboutForm.cs` | “关于”窗口 |
 | `src/Diagnostics/Report.cs` | “诊断信息”的内容 |
-| `src/Diagnostics/SelfCheck.cs` | 一键自检的检查项目和窗口 |
+| `src/Diagnostics/SelfCheck.cs` | 一键自检的检查项目 |
+| `src/UI/CheckForm.cs` | 一键自检的窗口 |
 | `src/Platform/Safety.cs` | 意外错误的记录和善后，只允许运行一个实例 |
 | `icons/` | 图标文件，以及生成它们的脚本 `make-icons.ps1` |
 | `src/Platform/Native.cs` | 共用的系统 API 声明 |
