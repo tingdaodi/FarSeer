@@ -84,6 +84,6 @@ namespace FarSeer
 
         private static readonly float Factor = ReadFactor();
         private static float ReadFactor() { using (var g = Graphics.FromHwnd(IntPtr.Zero)) return g.DpiX / 96F; }
-        public static int S(int px) { return (int)Math.Round(px * Factor); }
+        public static int S(int px, float zoom = 1) { return (int)Math.Round(px * Factor * zoom); }
     }
 }

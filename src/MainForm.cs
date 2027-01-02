@@ -39,7 +39,7 @@ namespace FarSeer
         private readonly Switch viewWheel = new Switch("游戏里用 Ctrl+滚轮调节", "向前拉近，向后拉远，每格 100");
         private readonly Switch wideFix = new Switch("宽屏修正", "人物不再被横向拉宽。底部操作面板仍按原样拉伸");
         private readonly Switch windowed = new Switch("窗口模式", "用“启动游戏”打开时有效", null, new[] { "全屏", "窗口" });
-        private readonly Tile resolution, font;
+        private readonly Tile resolution, font, iconTile, miniTile, aboutTile;
         private readonly Label viewStatus = Blocks.Words("");
         private int activeTicks; // 游戏连续处于前台的时间，单位为 timer 的间隔
         private readonly NumberBox delay = new NumberBox("点击延迟（毫秒）", 5, 100, 1);
@@ -58,7 +58,7 @@ namespace FarSeer
         private readonly Label gameTitle = Blocks.Words("", Ui.OnDark, Fonts.Title, true);
         private readonly Label gamePath = new TextLabel { AutoSize = false, ForeColor = Ui.DarkSoft, Height = 18, MaximumSize = new Size(0, 18), Dock = DockStyle.Fill, Margin = new Padding(Space.None) };
         private readonly Dictionary<Color, Icon> icons = new Dictionary<Color, Icon>(); // 当前图标在各状态下的托盘图标
-        private Color stateColor = Ui.Off;
+        private Color stateColor = Ui.Off; private Mood mood; private string miniHint = "";
         private string stateText; // 状态的完整一句话，也是托盘图标的提示
         private Icon windowIcon;
         private readonly Timer savedTimer = new Timer { Interval = 2000 }; // 保存成功后按钮上的提示显示多久
@@ -73,10 +73,11 @@ namespace FarSeer
         private KeyCell editing;   // 正在修改的格子
         private string selectedKey = ""; // 最近选中的格子上的按键，键盘预览里会标出来
         private KeyboardForm keyboard;
-        private TrayPanel panel;
+        private MiniForm mini;
         private readonly PopupMenu moreMenu = new PopupMenu();
         private readonly ToolTip longKey = new ToolTip(); // 组合键太长、格子里写不下时，悬停显示全名
-        private int panelClosed;   // 托盘面板上次收起的时刻
+        private int miniOpened;    // 小窗口上次从托盘打开的时刻
+        private int miniClosed;    // 小窗口上次收起的时刻
         private TableLayoutPanel root;
         private double firstX, firstY;
         private int calibrationStep; // 0 没在校准；1、2 是技能栏的左上、右下格；3、4 是包裹栏的
@@ -110,7 +111,11 @@ namespace FarSeer
             viewOn = new Switch("视野高度", "游戏默认 1650。改数字并保存后，回到游戏一两秒镜头会移过去", viewHeight);
             resolution = new Tile("分辨率", new FlatButton("修改", Look.Plain, EditResolution));
             font = new Tile("游戏字体", new FlatButton("更换", Look.Plain, EditFont));
-            BuildLayout();
+            iconTile = new Tile("程序图标", new FlatButton("更换", Look.Plain, () => { using (var f = new IconForm(config.Icon, ChangeIcon)) f.ShowDialog(this); }));
+            miniTile = new Tile("小窗口外观", new FlatButton("更换", Look.Plain, () => { using (var f = new MiniStyleForm(config.MiniStyle, config.MiniSize, ChooseMiniStyle, ChooseMiniSize)) f.ShowDialog(this); }));
+            aboutTile = new Tile("关于", new FlatButton("查看", Look.Plain, ShowAbout));
+            aboutTile.Show(AppInfo.Version, "使用说明和反馈地址");
+            BuildLayout(); ShowLooks();
             AutoScaleDimensions = new SizeF(96F, 96F); AutoScaleMode = AutoScaleMode.Dpi; // 必须放在装好控件之后，否则有的控件会被放大两次
             ResumeLayout(true);
             ShowGame(); ShowCurrent();
@@ -158,8 +163,8 @@ namespace FarSeer
             ShowPage(0);
 
             tray.ContextMenuStrip = TrayMenu();
-            tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) TogglePanel(); };
-            tray.DoubleClick += delegate { ShowWindow(); };
+            tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ToggleMini(); };
+            tray.DoubleClick += delegate { LeaveMini(); };
             tray.Visible = true;
         }
 
@@ -168,7 +173,12 @@ namespace FarSeer
         private Control Side()
         {
             var side = new TableLayoutPanel { ColumnCount = 1, Dock = DockStyle.Fill, Margin = new Padding(Space.None), Padding = new Padding(Space.Group, Space.Edge, Space.Near, Space.Edge), Size = new Size(172, 300) };
-            Control brand = Blocks.Line(Space.Group, logo, Blocks.Words("先知", null, Fonts.Hero, true));
+            // 切换的是整个窗口，所以和程序名放在一起，不放进下面的状态里。
+            var mini = new FlatButton("小窗口", Look.Text, GoMini) { Anchor = AnchorStyles.Right, AccessibleDescription = "收起主窗口，只在桌面上显示状态和常用按钮" };
+            TableLayoutPanel brand = Blocks.Table(2);
+            brand.Dock = DockStyle.Fill;
+            brand.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); brand.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            brand.Controls.Add(Blocks.Line(Space.Group, logo, Blocks.Words("先知", null, Fonts.Hero, true)), 0, 0); brand.Controls.Add(mini, 1, 0);
             brand.Margin = new Padding(Space.Tight, Space.None, Space.None, Space.Edge);
             side.Controls.Add(brand);
             for (int i = 0; i < PageNames.Length; i++)
@@ -348,6 +358,14 @@ namespace FarSeer
             return new Card(Blocks.Head("启动设置", "下次启动游戏生效，修改前先退出游戏"), tiles);
         }
 
+        /// <summary>在小卡片上写出现在的图标和小窗口风格。</summary>
+        private void ShowLooks()
+        {
+            iconTile.Show(AppIcon.Titles[Array.IndexOf(AppIcon.Names, AppIcon.Valid(config.Icon))], "窗口、任务栏和托盘");
+            string style = MiniStyle.Valid(config.MiniStyle);
+            miniTile.Show(MiniStyle.Titles[Array.IndexOf(MiniStyle.Names, style)], "大小：" + MiniSize.Title(MiniSize.Valid(config.MiniSize)));
+        }
+
         /// <summary>在小卡片上写出现在的分辨率和字体。</summary>
         internal void ShowCurrent()
         {
@@ -377,9 +395,7 @@ namespace FarSeer
                 new Card(new ActionRow("功能没生效？先做一键自检", "逐项检查游戏、改键和画面功能，并说明该怎么办", new FlatButton("开始自检", Look.Primary, ShowSelfCheck), true)) { Padding = new Padding(Space.Wide, Space.Edge, Space.Wide, Space.Edge) },
                 new Card(Blocks.Head("排查问题"), new ActionRow("校准格子位置", "按键点错格子时，在游戏里重新记录技能栏和包裹栏的位置", calibrate),
                     new ActionRow("诊断信息", "反馈问题时附上。不含聊天、其他按键和文件路径", copy)),
-                new Card(Blocks.Head("程序"), Blocks.Grid(2, 2 * Space.Edge,
-                    new ActionRow("更换图标", "窗口、任务栏和托盘，共 5 款", new FlatButton("选择", Look.Plain, () => { using (var f = new IconForm(config.Icon, ChangeIcon)) f.ShowDialog(this); })),
-                    new ActionRow("关于", "版本号、使用说明和反馈地址", new FlatButton("查看", Look.Plain, ShowAbout)))));
+                new Card(Blocks.Head("程序"), Blocks.Grid(3, Space.Group, iconTile, miniTile, aboutTile)));
         }
 
         // ---------- 键位的即时提示和键盘预览 ----------
@@ -540,28 +556,110 @@ namespace FarSeer
 
         private PanelState ReadPanel()
         {
-            bool free = IsWindowEnabled(Handle), running = GameRunning(); // 正开着别的对话框时，不能切方案和启动
             var list = new List<KeyValuePair<string, string>>();
             foreach (var d in config.DirectKeys()) list.Add(new KeyValuePair<string, string>(d.Key, d.Value ?? ""));
             return new PanelState
             {
-                Title = stateTitle.Text, Hint = stateHint.Text, Color = stateColor, Toggle = flip.Text,
-                Active = config.ActiveProfile, Profiles = list, Free = free, Launch = running ? RunningText : LaunchText, CanLaunch = free && !running
+                Mood = mood, Title = stateTitle.Text, Hint = miniHint, Key = config.ToggleKey, On = runtime.Engine.On && !runtime.Engine.Chat,
+                Active = config.ActiveProfile, Profiles = list, Free = IsWindowEnabled(Handle), Running = GameRunning(), View = view.NeedsAdmin ? Health.Bad : view.Health
             };
         }
 
-        internal TrayPanel NewPanel()
+        internal MiniForm Mini { get { return mini; } }
+
+        internal MiniForm NewMini(bool pinned)
         {
-            return new TrayPanel(ReadPanel, SwitchFromUi, LaunchGame, FlipRemap, ShowWindow);
+            var made = new MiniForm(config.MiniStyle, config.MiniSize, pinned, ReadPanel, new MiniActions
+            {
+                Flip = FlipRemap, Start = LaunchGame, Restart = RestartAsAdmin, Check = () => { ShowWindow(); ShowSelfCheck(); }, Expand = ShowWindow,
+                Pin = () => PinMini(!mini.Pinned), Exit = Close, Pick = SwitchFromUi, Style = name => ChooseMiniStyle(name), Size = name => ChooseMiniSize(name)
+            });
+            made.Moved += () => RememberMini(true, made.Location);
+            made.FormClosed += (s, e) =>
+            {
+                if (mini != made) return; // 换成了另一个，或者程序正在退出
+                mini = null; miniClosed = Environment.TickCount;
+                if (made.Pinned && e.CloseReason == CloseReason.UserClosing) RememberMini(false, null);
+            };
+            return made;
         }
 
-        private void TogglePanel()
+        private bool RememberMini(bool pinned, Point? at)
         {
-            // 面板开着时点图标，面板先因为失去焦点而收起，这里不能再把它打开。
-            if (panel != null || unchecked(Environment.TickCount - panelClosed) < 300) return;
-            panel = NewPanel();
-            panel.FormClosed += delegate { panel = null; panelClosed = Environment.TickCount; };
-            panel.Open(Cursor.Position);
+            if (config.MiniPinned == pinned && (at == null || config.MiniX == at.Value.X && config.MiniY == at.Value.Y)) return true;
+            Config c = config.Clone();
+            c.MiniPinned = pinned;
+            if (at != null) { c.MiniX = at.Value.X; c.MiniY = at.Value.Y; }
+            return Apply(c);
+        }
+
+        /// <summary>固定或取消固定。是否抢焦点在窗口创建时就定了，所以换一个新的放在原处。</summary>
+        internal void PinMini(bool on)
+        {
+            MiniForm old = mini;
+            Point at = old.Location;
+            if (config.MiniKeep != on) { Config c = config.Clone(); c.MiniKeep = on; if (!Apply(c)) return; }
+            if (!RememberMini(on, on ? at : (Point?)null)) return;
+            mini = NewMini(on);
+            old.Close();
+            if (on) mini.OpenPinned(at); else { mini.Location = at; mini.Show(); mini.Activate(); }
+        }
+
+        private void OpenMini()
+        {
+            mini = NewMini(true);
+            mini.OpenPinned(config.MiniX == null || config.MiniY == null ? (Point?)null : new Point(config.MiniX.Value, config.MiniY.Value));
+        }
+
+        /// <summary>从主窗口换到小窗口。没保存的修改还留在主窗口里。</summary>
+        internal void GoMini()
+        {
+            if (mini != null && !mini.Pinned) mini.Close();
+            if (mini == null) { if (!RememberMini(true, null)) return; OpenMini(); }
+            Hide();
+        }
+
+        internal bool ChooseMiniStyle(string name) { return ChangeMini(name, config.MiniSize); }
+        internal bool ChooseMiniSize(string name) { return ChangeMini(config.MiniStyle, name); }
+
+        private bool ChangeMini(string style, string size)
+        {
+            Config c = config.Clone();
+            c.MiniStyle = style; c.MiniSize = size;
+            if (!Apply(c)) return false;
+            ShowLooks();
+            if (mini != null) { mini.SetLook(style, size); if (mini.Pinned) RememberMini(true, mini.Location); }
+            return true;
+        }
+
+        /// <summary>双击托盘图标：换到主窗口。第一下点击刚打开的小窗口要收回去。</summary>
+        internal void LeaveMini()
+        {
+            if (mini != null && unchecked(Environment.TickCount - miniOpened) < SystemInformation.DoubleClickTime + 250) mini.Close();
+            ShowWindow();
+        }
+
+        /// <summary>左键点托盘图标：没有小窗口就打开，有就收起。默认是固定的；用户取消过固定，就弹出点别处会收起的那种。</summary>
+        internal void ToggleMini()
+        {
+            if (mini != null) { mini.Close(); return; }
+            if (unchecked(Environment.TickCount - miniClosed) < 300) return; // 弹出的窗口刚因为点图标失去焦点而收起，不能再打开
+            miniOpened = Environment.TickCount;
+            if (config.MiniKeep) { if (RememberMini(true, null)) OpenMini(); return; }
+            mini = NewMini(false);
+            mini.OpenAt(Cursor.Position);
+        }
+
+        private bool started;
+        /// <summary>上次退出时固定着小窗口的，启动后直接显示小窗口，主窗口留在托盘里。</summary>
+        protected override void SetVisibleCore(bool value)
+        {
+            if (!started && value)
+            {
+                started = true;
+                if (config.MiniPinned) { if (!IsHandleCreated) CreateHandle(); base.SetVisibleCore(false); OpenMini(); return; }
+            }
+            base.SetVisibleCore(value);
         }
         private void ShowAbout() { using (var f = new AboutForm(config.Icon)) f.ShowDialog(this); }
 
@@ -1037,13 +1135,14 @@ namespace FarSeer
             activeTicks = runtime.GameActive ? activeTicks + 1 : 0;
             if (activeTicks >= 6 && !runtime.Engine.Chat && view.TakeHeightChanged()) runtime.NudgeZoom();
             if (launchTicks++ % 4 == 0 && Visible) UpdateLaunch(); // 约每秒查一次
+            if (launchTicks % 4 == 0 && mini != null) mini.Reload();
             string title, hint; Color color;
             bool on = runtime.Engine.On;
-            if (runtime.NeedsAdmin) { title = "改键无法生效"; hint = "游戏以管理员身份运行，请点“以管理员身份重启”"; color = Ui.Red; }
-            else if (calibrationStep > 0) { title = "校准中"; hint = "在游戏里指向" + (calibrationStep < 3 ? "技能栏" : "包裹栏") + (calibrationStep % 2 == 1 ? "左上角" : "右下角") + "的格子，按 Insert"; color = Ui.Amber; }
-            else if (!on) { title = "改键已暂停"; hint = "进图后按 " + config.ToggleKey + " 开启"; color = Ui.Off; }
-            else if (runtime.Engine.Chat) { title = "聊天中，已暂停"; hint = "误判时按 " + config.ToggleKey + " 恢复"; color = Ui.Amber; }
-            else { title = "改键已开启"; hint = "方案：" + config.ActiveProfile; color = Ui.Green; }
+            if (runtime.NeedsAdmin) { title = "改键无法生效"; hint = "游戏以管理员身份运行，请点“以管理员身份重启”"; color = Ui.Red; mood = Mood.Bad; miniHint = "游戏以管理员身份运行"; }
+            else if (calibrationStep > 0) { title = "校准中"; hint = "在游戏里指向" + (calibrationStep < 3 ? "技能栏" : "包裹栏") + (calibrationStep % 2 == 1 ? "左上角" : "右下角") + "的格子，按 Insert"; color = Ui.Amber; mood = Mood.Wait; miniHint = "指向" + (calibrationStep < 3 ? "技能栏" : "包裹栏") + (calibrationStep % 2 == 1 ? "左上角" : "右下角") + "，按 Insert"; }
+            else if (!on) { title = "改键已暂停"; hint = "进图后按 " + config.ToggleKey + " 开启"; color = Ui.Off; mood = Mood.Off; miniHint = hint; }
+            else if (runtime.Engine.Chat) { title = "聊天中，已暂停"; hint = "误判时按 " + config.ToggleKey + " 恢复"; color = Ui.Amber; mood = Mood.Wait; miniHint = hint; }
+            else { title = "改键已开启"; hint = "方案：" + config.ActiveProfile; color = Ui.Green; mood = Mood.On; miniHint = "按 " + config.ToggleKey + " 暂停"; }
 
             admin.Visible = runtime.NeedsAdmin || view.NeedsAdmin;
             viewStatus.Text = "● " + view.Status;
@@ -1060,7 +1159,7 @@ namespace FarSeer
             flip.Look = !runtime.NeedsAdmin && calibrationStep == 0 && (!on || runtime.Engine.Chat) ? Look.Primary : Look.Plain;
             tray.Icon = StateIcon(color);
             tray.Text = text.Length > 60 ? text.Substring(0, 60) : text;
-            if (panel != null) panel.Reload();
+            if (mini != null) mini.Reload();
         }
         [DllImport("user32.dll")]
         private static extern bool DestroyIcon(IntPtr h);
@@ -1072,7 +1171,7 @@ namespace FarSeer
             Config c = config.Clone();
             c.Icon = name;
             if (!Apply(c)) return false;
-            RefreshIcon();
+            RefreshIcon(); ShowLooks();
             return true;
         }
 
@@ -1173,6 +1272,8 @@ namespace FarSeer
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             timer.Stop(); wheelTimer.Stop(); savedTimer.Stop();
+            MiniForm last = mini; mini = null; // 先清空，这样不会记成“取消固定”
+            if (last != null) last.Close();
             tray.Visible = false;
             tray.Dispose(); moreMenu.Dispose();
             base.OnFormClosed(e);
