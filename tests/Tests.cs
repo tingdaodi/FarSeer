@@ -141,8 +141,13 @@ namespace FarSeer
             Tap(e, Enter); e.WantBars(out x, out y); Eq(false, x || y, "bars released in chat"); Tap(e, Esc);
             e.Calibrating = true; Tap(e, 0x2D); Eq("cal", a.Take(), "calibration key");
             // System 进程（4）和 WAR3 一样拒绝被打开：必须仍能取得名称，且不误报为管理员。
-            Eq("System", Native.ProcessName(4), "name of a process that refuses OpenProcess");
-            Eq(false, Native.IsElevated(4), "refusal is not elevation");
+            IntPtr system = Native.OpenProcess(0x1000, false, 4);
+            if (system != IntPtr.Zero) { Native.CloseHandle(system); Console.WriteLine("SKIP 拒绝被打开的进程：当前权限能打开 System"); } // 例如自动构建的机器
+            else
+            {
+                Eq("System", Native.ProcessName(4), "name of a process that refuses OpenProcess");
+                Eq(false, Native.IsElevated(4), "refusal is not elevation");
+            }
             e.OnKey(Alt, true, 0); e.Deactivated(); e.Activated(new int[0], false);
             Eq(true, Tap(e, 'Q'), "no stuck Alt"); Eq("cell8", a.Take(), "plain Q after alt-tab");
         }
